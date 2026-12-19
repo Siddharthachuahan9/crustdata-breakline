@@ -1,170 +1,97 @@
-# Breakline — Detailed Technical & Product Specification
+# Breakline: Technical and Product Specification (v2)
 
-> **Event:** ContextCon Build · Saturday, 19 Dec · Code Freeze: **5:00 PM** · Demos: **5:15 PM**
-> **Deployment:** Single Cloudflare Worker (`https://breakline.<account>.workers.dev`) — TypeScript + Hono + Workers Assets + KV + Workers AI (`@cf/openai/gpt-oss-120b`) + Cron + Native Cloudflare Email
-> **Core Promise:** Connect your GitHub account with a PAT → pick any repo → **Breakline** auto-discovers its dependencies, external APIs, and hardcoded AI models → checks **newly reported CVEs (OSV.dev)**, **live official API changelogs (Crustdata)**, **deprecated AI models (with cheaper replacements)**, and **stale repo docs (`README.md`, `docs/*.md`)** → **auto-raises a real GitHub Fix PR** for safe fixes (or explicitly skips auto-PR when risky) and **sends Cloudflare Email alerts**.
+> **Event:** ContextCon Build · Saturday, 19 Dec · Code freeze **5:00 PM** · Demos **5:15 PM**
+> **Deployment:** one Cloudflare Worker (`https://breakline.<account>.workers.dev`): TypeScript, Hono, Workers Static Assets, KV, Workers AI, Cron, Email. It needs the Workers Paid plan ([why](./BREAKLINE_HLD.md#2-architecture)).
+> **Design docs:** [BREAKLINE_HLD.md](./BREAKLINE_HLD.md) (architecture, how to build each scanner, API contract review) and [BREAKLINE_SEQUENCE_DIAGRAMS.md](./BREAKLINE_SEQUENCE_DIAGRAMS.md) (flows).
+> **Core promise:** connect a GitHub repo once. Breakline finds its dependencies, vendor API calls and hard-coded AI models, checks them against OSV advisories, official changelogs (through Crustdata) and official model deprecation pages, opens a real fix PR when the fix is safe, and says why when it is not.
 
----
-
-## 1. Exact Scope & Feature Matrix (Minimal, Focused v1)
-
-| Feature | In v1 (Ship by 4:00 PM) | Out of Scope (Cut for Speed) |
-|---|---|---|
-| **GitHub PAT Connect** | Yes (minimal Connect screen accepting GitHub PAT + optional `GITHUB_TOKEN` Worker Secret fallback; sent via `X-GitHub-Token` HTTPS header, never logged) | GitHub OAuth App / GitHub App install |
-| **Seamless Repo Picker** | Yes (lists all user repos from PAT with search + click, plus paste any public `owner/repo`, plus 1-click Demo Repo) | Multi-org workspace RBAC |
-| **Auto-Detect Dependencies, APIs & AI Models** | Yes (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod` + source & doc line scan) | Full AST parser for 10 languages |
-| **Live CVE / Vulnerability Check (OSV.dev)** | Yes (1 batch call to `api.osv.dev/v1/querybatch` + static secret scan) | Deep transitive lockfile graph |
-| **Live Official Changelog Discovery & Crawl** | Yes (Crustdata Web Search + GitHub Releases API + HTML fetch + 1h KV cache) | Headless browser scraping |
-| **AI Model Deprecation + Cheaper Replacements** | Yes (regex detect `gpt-*`, `claude-*`, `gemini-*`, `llama-*` → shutdown date + drop-in & cheaper swap + % saved) | Live token billing import |
-| **Stale Repo Docs Detection** | Yes (`README.md` + `docs/*.md` inside the repo) | Confluence / Notion / Jira |
-| **Auto-Raise Real GitHub Fix PR** | Yes (branch → commit → PR for safe CVE bumps, model swaps, secret fixes, doc updates; **explicitly skips** complex refactors) | Multi-file complex architectural rewrites |
-| **Cloudflare Email Alerts** | Yes (native `env.SEND_EMAIL` binding + live alert preview fallback) | Slack / Jira / PagerDuty |
-| **Scheduled Monitoring** | Yes (`wrangler.toml` Cron Trigger `0 */6 * * *`) | Custom per-repo cron UI |
+Breakline does three things: **prevent** (find what will break), **optimize** (find a cheaper AI model that fits), **remediate** (open a safe fix PR, or explain why a human must do it).
 
 ---
 
-## 2. User Flow & Dashboard (Whiteboard-Aligned 3-Step UX)
+## 0. What changed from v1, and why
 
-1. **Step 1 — Connect (Minimal PAT Screen):**
-   - Enter your **GitHub Personal Access Token (`ghp_...`)** *(or click **Use Configured Token** if `GITHUB_TOKEN` is set in Cloudflare Secrets)*.
-   - Token is kept in browser `sessionStorage` and sent over HTTPS via `X-GitHub-Token` header (never persisted in public KV or logs).
-2. **Step 2 — Pick a Repo:**
-   - Displays all your GitHub repos (public & private) as searchable cards with language & last-pushed timestamp, plus a quick input for any public `owner/repo` and a 1-click **Demo Repo** button.
-   - Click any repo → triggers live scan with a 5-step progress bar.
-3. **Step 3 — Single-Screen Dashboard:**
-   - **Left Sidebar:** Connected repos with live Green (Healthy) / Red (P0/P1 Found) status dot + `+ Add Repo` + Alert Email toggle.
-   - **Top KPI Strip:** `APIs & Models Found` · `CVEs / Breaking` · `Noise Skipped (%)` · `Est. Model Savings` · `PRs Raised / Emails Sent`.
-   - **Filter Tabs:** `All` · `Security / CVEs` · `AI Models` · `API Changes` · `Stale Docs` · `Skipped (Noise)`.
-   - **Impact Cards (`P0` → `P1` → `P2`, `SKIP` collapsed):**
-     - Priority badge + Plain-English **"Why"** pill.
-     - Clickable **Official Source Link** (exact CVE/GHSA advisory, vendor changelog, or deprecation page).
-     - Exact `file:line` code snippet + **Before → After Fix Diff** + stale `README.md` / `docs/*.md` lines.
-     - For AI Models: shutdown date, **Drop-in Replacement**, and **Cheaper Option (`~50% cheaper`)**.
-     - 1-Click Actions: **`Raise Fix PR`** *(switches to `Open PR #12 ↗`, or shows `Auto-PR Skipped: Needs Human Review` for complex refactors)* · **`Send Email Alert`** *(switches to `Email Sent ✓`)* · **`Copy Diff`**.
+We reviewed v1 and an outside design review against live docs and live API calls on 19 Dec 2026. Sources are linked in the HLD.
 
----
-
-## 3. Incremental Scan Engine & `BREAKLINE.md` Manifest Specification
-
-Running a full repository scan on every check is slow and wastes GitHub API calls and AI tokens. **Breakline** solves this by maintaining a living **`BREAKLINE.md`** file directly at the root of the user's repository.
-
-- **First Run (Bootstrap Scan — no `BREAKLINE.md` exists):** Performs a full discovery scan of the repo, verifies everything, and opens a PR (or commits) `BREAKLINE.md` at the repo root.
-- **Subsequent Runs (Incremental Fast Scan — `BREAKLINE.md` exists):** Skips full repo scanning! Reads `BREAKLINE.md` in **1 GitHub API call** (plus `GET /compare/{last_scanned_sha}...HEAD` only if new commits touched code) and executes the **3 core tasks** below.
-
-### The 3 Tasks Run on Every Scan
-
-#### Task 1: Dependency CVE Scan (`OSV.dev`) + Usage-Aware Remediation
-1. Parse dependency manifests (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`).
-2. Query `POST https://api.osv.dev/v1/querybatch` (1 batch request, zero auth) to find newly reported CVEs and their `fixed` versions.
-3. For each vulnerable dependency, check whether it is **actually imported/used** in the repository:
-   - **Not used anywhere in the repo:** Auto-raise a Fix PR to **remove/exclude** the unused dependency from the manifest (zero blast radius).
-   - **Actively used in the repo:** Check whether updating to the OSV `fixed` version is **non-breaking** (same major version / compatible API usage):
-     - **Safe upgrade (non-breaking):** Auto-raise a Fix PR bumping the dependency version in the manifest.
-     - **Breaking / risky upgrade (major bump or API signature change):** **Skip Auto-PR** (`Needs Human Review`), show exact impacted `file:line` references, and send an email alert so engineers upgrade safely without breaking production.
-
-#### Task 2: Dependent External APIs (Bootstrapped & Tracked in `BREAKLINE.md`)
-- **First scan:** Scans the codebase to detect all external API integrations (e.g., Stripe payment gateway, Crustdata, OpenAI, Twilio), verifies endpoints/versions against their official changelogs (via Crustdata Web API), and writes every dependent API, its official changelog URL, and its file references into **`BREAKLINE.md`**.
-- **Subsequent runs:** Reads the tracked APIs directly from **`BREAKLINE.md`** (skipping full codebase scanning) and re-checks their official changelogs/docs to ensure no API endpoint or version has gone stale or deprecated. Only re-scans newly modified files since `last_scanned_sha`.
-
-#### Task 3: AI Model Deprecation & Correctness (Bootstrapped & Tracked in `BREAKLINE.md`)
-- **First scan:** Scans the repo for all hardcoded AI model IDs (`gpt-*`, `claude-*`, `gemini-*`, `llama-*`, `text-embedding-*`), verifies them against provider deprecation docs, recommends drop-in & cheaper replacements, and records all tracked models in **`BREAKLINE.md`**.
-- **Subsequent runs:** Reads tracked models directly from **`BREAKLINE.md`**, verifies every model ID is still active and valid, and if any model is deprecated or scheduled for shutdown, auto-raises a Fix PR updating both the source file and `BREAKLINE.md`.
+| Topic | v1 | v2 | Why |
+|---|---|---|---|
+| Scan execution | One blocking request | One streamed request, a JSON line per step | The stepper needs real progress |
+| Queue and D1 (review suggestion) | Not in v1 | Not today | On Workers Paid a streamed request has no time limit and 10,000 subrequests. A queue adds setup and fixes nothing we hit today |
+| Model benchmark engine (review suggestion) | Static mapping | Lifecycle read from the official pages, price basis shown, optional 10-case eval | A full benchmark needs provider keys, prompts and time we do not have |
+| Leaked secrets | Auto-PR to an env var | Detect, mask, alert | A PR does not revoke a leaked key |
+| Evidence | LLM classifies | Every finding carries a source URL, a match kind and a confidence | Stops findings from comments and invented changes |
+| PR decision | `safeForAutoPr` boolean | `auto_pr`, `needs_approval`, `manual_only`, with reasons | There are three outcomes |
+| CVE findings | One per CVE, details for top 5 | One per package | `axios@1.6.0` has 31 advisories today |
+| Demo models | "Deprecated soon" | Both are already shut down | Checked on the providers' pages |
+| Stripe demo | `/v1/charges` as P0 | `/v1/invoices/upcoming` | Stripe says Charges is "not going away". The upcoming-invoice API was removed |
+| Access | Open URL | Access key on `/api/*` | The Worker holds a GitHub token that can write |
+| Confluence, runtime credentials in KV | In v1 | Cut | Time, and a credential leak path |
 
 ---
 
-### Exact Format of `BREAKLINE.md` (Stored in Target Repo Root)
+## 1. Scope and build order
 
-`BREAKLINE.md` is both **human-readable documentation** for engineers and a **machine-parseable manifest** for Breakline (YAML frontmatter + deterministic Markdown tables):
+Build top to bottom. Stop wherever the clock says.
 
-```markdown
----
-breakline_version: 1
-repo: owner/repo
-branch: master
-last_scanned_sha: 84d23b2a9c1f...
-last_scanned_at: 2026-12-19T13:30:00Z
----
+| # | Feature | Today | Later |
+|---|---|---|---|
+| 1 | Repo picker, paste `owner/repo`, demo repo button | **Must.** PR button only when the token can push | GitHub App install |
+| 2 | Detect packages, API calls, AI models | **Must.** Regex plus path ranking, lockfile first | AST parsing |
+| 3 | CVE check (OSV.dev) | **Must.** One finding per package | Transitive graph |
+| 4 | AI model lifecycle (Crustdata Web Fetch on official pages) | **Must.** Retired or retiring model, official replacement | More providers |
+| 5 | Fix PR | **Must.** Dependency bump and model swap | Multi-file fixes |
+| 6 | Dashboard with live stepper | **Must.** | |
+| 7 | API change detection (Crustdata Web Search) | **Should.** Seed rules first, live discovery on top | More vendors |
+| 8 | Stale docs | **Should.** `README.md`, `docs/*.md` | Confluence, Notion |
+| 9 | Jira ticket | **Should.** Preview when not configured | Status sync |
+| 10 | Cheaper model suggestion | If time. Needs a filled price table | Full benchmark |
+| 11 | Email alert | If time. Needs a domain on Cloudflare | |
+| 12 | Cron re-scan | If time. One handler once scan works | Per-repo schedule |
+| - | Secret detection | Detect and alert only | Git history check |
 
-# BREAKLINE.md — Tracked Dependencies, APIs & AI Models
-
-> Auto-maintained by **Breakline**. Subsequent scans read this file instead of re-scanning the entire repository.
-
-## 1. Dependent External APIs
-
-| Vendor | Category | Endpoints / Usage | Files | Official Changelog | Status | Last Checked |
-|---|---|---|---|---|---|---|
-| Stripe | Payment Gateway | `/v1/charges`, `stripe@12.0.0` | `src/billing.ts:18` | https://docs.stripe.com/changelog | `BREAKING` | 2026-12-19 |
-| Crustdata | Data API | `api.crustdata.com/company/enrich` | `src/crustdata.ts:12` | https://docs.crustdata.com | `WARNING` | 2026-12-19 |
-
-## 2. Tracked AI Models
-
-| Provider | Model ID | Files | Status | Shutdown Date | Recommended Replacement | Est. Savings |
-|---|---|---|---|---|---|---|
-| Anthropic | `claude-3-5-sonnet-20240620` | `src/agent.ts:14`, `README.md:9` | `DEPRECATED` | 2026-07-15 | `claude-sonnet-4-5` (or `claude-haiku-4-5`) | ~58% |
-| OpenAI | `gpt-4-turbo-preview` | `src/agent.ts:29` | `DEPRECATED` | 2026-06-01 | `gpt-4o-mini` | ~65% |
-
-## 3. Dependency Vulnerability Ledger (OSV.dev)
-
-| Package | Ecosystem | Current Version | Used in Repo? | CVE / Advisory | Fixed Version | Action |
-|---|---|---|---|---|---|---|
-| `axios` | npm | `1.6.0` | Yes (`src/http.ts:4`) | `GHSA-xxxx` (High) | `1.7.9` | `AUTO_PR_UPGRADE` |
-| `lodash` | npm | `4.17.15` | No (unused) | `GHSA-yyyy` (High) | — | `AUTO_PR_REMOVE` |
-```
-
-### How Subsequent Runs Stay Fast & Accurate
-1. Fetch `BREAKLINE.md` via `GET /repos/{owner}/{repo}/contents/BREAKLINE.md`.
-2. If found:
-   - Parse YAML frontmatter (`last_scanned_sha`) + the 3 tables.
-   - Run **Task 1** (manifest CVE check + usage check).
-   - Run **Task 2 & Task 3** directly against the APIs & Models listed in `BREAKLINE.md` (zero full-repo tree traversal!).
-   - If `HEAD !== last_scanned_sha`, fetch **only the changed files** via `GET /repos/{owner}/{repo}/compare/{last_scanned_sha}...HEAD` to pick up any newly added APIs or AI models and update `BREAKLINE.md`.
-3. If not found: run full bootstrap discovery and open a PR adding `BREAKLINE.md`.
+Feature 4 puts Crustdata on the must-ship path, so the host's API is in the demo even if 7 slips.
 
 ---
 
-## 4. System Architecture (100% Cloudflare Workers)
+## 2. Architecture in one paragraph
 
-```mermaid
-flowchart TD
-    USER["Developer / Judge<br/>(PAT Connect -> Repo Picker -> Dashboard)"] --> WORKER["Cloudflare Worker<br/>(Hono TypeScript API)"]
-    CRON["Cloudflare Cron<br/>(Every 6 Hours)"] --> WORKER
-
-    WORKER --> GH_READ["1. GitHub REST API via PAT<br/>(List repos, tree, manifests, 18 key files & docs)"]
-    GH_READ --> DETECT["2. Deterministic Detector<br/>(Packages + versions, API calls, AI models, secrets)"]
-
-    DETECT --> OSV["3a. OSV.dev Batch API<br/>(1 call -> real CVEs & fixed versions)"]
-    DETECT --> CRUST["3b. Crustdata Web API + GitHub Releases<br/>(Auto-find & crawl official changelogs/deprecations)"]
-
-    OSV --> ANALYZE["4. Cloudflare Workers AI Analyzer<br/>(@cf/openai/gpt-oss-120b + Llama 3.3 fallback)"]
-    CRUST --> ANALYZE
-
-    ANALYZE --> KV["5. Cloudflare KV<br/>(Save scan report, cache crawls 1h, dedupe PR/Email)"]
-    ANALYZE --> PR["6a. GitHub Fix PR<br/>(Auto-PR if safe, SKIP if risky)"]
-    ANALYZE --> MAIL["6b. Cloudflare Email<br/>(env.SEND_EMAIL alert)"]
-```
+One Worker serves the dashboard and the API. `POST /api/scan` runs `runScan()`: read the repo, detect, run four scanners in parallel, decide severity and the PR decision, save the report to KV. Progress is streamed back one JSON line per step. Cron calls the same function. PR, Jira and email are separate routes the user clicks. The diagram, the comparison of execution options and the limits are in the [HLD](./BREAKLINE_HLD.md).
 
 ---
 
-## 4. Core Data Contracts (TypeScript Interfaces)
+## 3. Data contracts (TypeScript)
 
 ```ts
 export type Severity = "P0" | "P1" | "P2" | "SKIP";
-export type FindingCategory = "security_cve" | "api_breaking" | "model_deprecation" | "stale_doc";
+export type FindingCategory =
+  | "security_cve" | "leaked_secret" | "api_breaking" | "model_deprecation" | "stale_doc";
+export type MatchKind =
+  | "call_site" | "import" | "config" | "manifest" | "lockfile" | "test" | "doc" | "comment";
+export type FixDecision = "auto_pr" | "needs_approval" | "manual_only";
 
 export interface Env {
   BREAKLINE_KV: KVNamespace;
   AI: Ai;
   SEND_EMAIL?: SendEmail;
-  GITHUB_TOKEN?: string;       // Optional fallback PAT in Cloudflare Secrets
+  ACCESS_KEY: string;            // required on every /api/* call
+  GITHUB_TOKEN?: string;         // fine-grained token limited to the demo repos
   CRUSTDATA_API_KEY?: string;
+  OPENAI_API_KEY?: string;       // optional, only for model evals
+  ANTHROPIC_API_KEY?: string;    // optional, only for model evals
+  JIRA_BASE_URL?: string;        // e.g. https://yourorg.atlassian.net
+  JIRA_EMAIL?: string;
+  JIRA_API_TOKEN?: string;
+  JIRA_PROJECT_KEY?: string;     // e.g. ENG
   ALERT_FROM_EMAIL?: string;
   ALERT_TO_EMAIL?: string;
 }
 
 export interface DetectedDependency {
   name: string;
-  version: string;
+  version: string;                         // exact version sent to OSV
+  versionSource: "lockfile" | "manifest";  // manifest = lowest version of the declared range
   ecosystem: "npm" | "PyPI" | "crates.io" | "Go";
+  dev: boolean;                            // devDependencies and the like
   manifestFile: string;
   line: number;
 }
@@ -172,52 +99,62 @@ export interface DetectedDependency {
 export interface CodeMatch {
   file: string;
   line: number;
-  snippet: string;
-  context: string;             // surrounding +/- 10 lines for AI reasoning
+  kind: MatchKind;
+  snippet: string;               // the matching line, with any secret masked
+}
+
+export interface Evidence {
+  sourceUrl: string;             // advisory, changelog or deprecation page
+  sourceType: "advisory" | "official_docs" | "seed_rule";
+  verifiedAt: string;            // ISO time we last read the source
+  quote?: string;                // exact text from the source that states the change
+  advisoryIds?: string[];        // GHSA or CVE ids, for dependency findings
 }
 
 export interface ModelReplacement {
   currentModel: string;
-  status: "deprecated" | "shutdown_soon" | "legacy_expensive";
+  status: "retired" | "retiring" | "active";
   shutdownDate: string | null;
-  dropInModel: string;
-  cheaperModel: string;
-  estimatedCostSavingsPct: number;
-  rationale: string;
+  officialReplacement: string | null;      // from the provider's deprecation page
+  cheaperModel?: string;
+  estimatedCostSavingsPct?: number;
+  priceBasis?: string;                     // e.g. "list prices, 3 input tokens per output token"
+  evaluation?: { cases: number; passed: number } | null;  // null = not evaluated
 }
 
 export interface Finding {
-  id: string;
+  id: string;                    // hash(repo + category + ruleKey + file). Never built from generated text
+  ruleKey: string;               // "npm:axios", "model:claude-3-5-sonnet-20240620", "stripe:/v1/invoices/upcoming"
   category: FindingCategory;
   severity: Severity;
+  confidence: number;            // 0 to 1, see HLD section 5
   title: string;
   vendor: string;
-  reason: string;              // plain-English "Why P0 / P1 / SKIP"
-  officialUrl: string;         // clickable CVE / changelog / deprecation URL
+  reason: string;                // plain English, written from the evidence
   deadline: string | null;
+  evidence: Evidence;
   codeMatches: CodeMatch[];
   staleDocMatches: CodeMatch[];
   modelReplacement?: ModelReplacement;
   fixPlan: {
-    safeForAutoPr: boolean;    // TRUE for version bump / model swap / secret / doc fix; FALSE for complex refactor
-    skipPrReason?: string;
+    decision: FixDecision;
+    reasons: string[];           // shown on the card, e.g. "API migration changes request parameters"
     targetFile?: string;
     originalText?: string;
     patchedText?: string;
-    diffPreview: string;
+    diffPreview?: string;
   };
-  actions: {
-    prUrl?: string;
-    emailSentAt?: string;
-  };
+  actions: { prUrl?: string; jiraKey?: string; jiraUrl?: string; emailSentAt?: string };
 }
 
 export interface ScanReport {
   scanId: string;
-  repo: string;
+  repo: string;                  // "owner/repo"
   branch: string;
+  canOpenPr: boolean;            // the token can push to this repo
   scannedAt: string;
   durationMs: number;
+  warnings: string[];            // e.g. "Crustdata unavailable, used seed rules only"
   summary: {
     dependenciesDetected: number;
     modelsDetected: number;
@@ -229,6 +166,7 @@ export interface ScanReport {
     p2Count: number;
     estimatedModelSavingsPct: number;
     prsCreated: number;
+    jiraTicketsCreated: number;
     emailsSent: number;
   };
   detectedStack: Array<{
@@ -240,75 +178,135 @@ export interface ScanReport {
   }>;
   findings: Finding[];
 }
+
+// One JSON object per line on the POST /api/scan response
+export type ScanEvent =
+  | { type: "progress"; step: 1 | 2 | 3 | 4 | 5; label: string }
+  | { type: "warning"; message: string }
+  | { type: "done"; report: ScanReport }
+  | { type: "error"; message: string };
 ```
 
 ---
 
-## 5. Module Map & Exact Integrations
+## 4. External APIs: quick reference
 
-```text
-crustdata-breakline/
-├── wrangler.toml                 # Worker config, KV, AI, Email binding, Cron
-├── package.json                  # hono, mimetext, wrangler, typescript
-├── tsconfig.json
-├── src/
-│   ├── index.ts                  # Hono API routes + scheduled() Cron handler
-│   ├── types.ts                  # Shared TypeScript interfaces
-│   ├── github.ts                 # PAT auth, list repos, fetch tree/files, auto-raise PR
-│   ├── detector.ts               # Parse manifests, detect APIs, hardcoded AI models & secrets
-│   ├── security.ts               # OSV.dev batch CVE scanner (1 request for all deps)
-│   ├── crawler.ts                # Crustdata Web Search + GitHub Releases + KV cache
-│   ├── analyzer.ts               # Workers AI (@cf/openai/gpt-oss-120b) + P0/P1/P2/SKIP rubric
-│   └── email.ts                  # Native Cloudflare env.SEND_EMAIL alert sender
-└── public/
-    └── index.html                # Seamless 3-step PAT -> Repo Picker -> Dashboard UI
-```
+How to use each one, with pitfalls, is in [HLD section 4](./BREAKLINE_HLD.md#4-the-scanners-how-to-build-each-one). Send `User-Agent: Breakline-Worker` on GitHub calls.
 
-### Key Technical Guarantees
-1. **PAT Auth (`src/github.ts`):** Reads token from `X-GitHub-Token` header first, falling back to `env.GITHUB_TOKEN`. Lists user repos (`GET /user/repos?sort=pushed&per_page=30`), fetches filtered tree (manifests + up to 4 docs + up to 16 source files), and raises real PRs (`git/ref` → `git/refs` branch → `contents` commit → `pulls` PR).
-2. **OSV.dev Batch CVE Check (`src/security.ts`):** `POST https://api.osv.dev/v1/querybatch` (free, zero auth, ~150 ms) + `GET /v1/vulns/:id` for exact fixed versions and GHSA/CVE links.
-3. **Crustdata Official Changelog Crawl (`src/crawler.ts`):** Uses Crustdata Web API (`x-api-version: 2025-11-01`) + GitHub Releases API + HTML fallback, cached in `BREAKLINE_KV` for 1 hour.
-4. **Workers AI (`src/analyzer.ts`):** Primary `@cf/openai/gpt-oss-120b` (128k context, JSON mode, low cost) with automatic fallback to `@cf/meta/llama-3.3-70b-instruct-fp8-fast`.
-5. **Deterministic Auto-PR Safety Gate:**
-   - **Auto-PR Allowed (`safeForAutoPr: true`):** Manifest version bump (CVE fix), hardcoded AI model ID swap, hardcoded secret → env var swap, or `README.md` doc fix.
-   - **Auto-PR Skipped (`safeForAutoPr: false`):** Multi-file breaking API refactor (e.g., Stripe `/v1/charges` → PaymentIntents) → displays **`Auto-PR Skipped: Needs Human Review`** + sends P0 Email alert.
-6. **Cloudflare Native Email (`src/email.ts`):** Sends clean HTML/text alert via `env.SEND_EMAIL` (deduplicated in KV).
-
----
-
-## 6. Worker API Routes (`src/index.ts`)
-
-| Method & Route | Purpose |
-|---|---|
-| `GET /` | Serves `public/index.html` (Workers Static Assets) |
-| `POST /api/auth/verify` | Verifies PAT via `GET /user` and returns GitHub username + avatar |
-| `GET /api/repos` | Lists user's GitHub repos via PAT + previously scanned repos from KV |
-| `POST /api/scan` | Body: `{ repo, branch?, autoPr?, autoEmail? }` → runs full pipeline, saves `ScanReport` to KV |
-| `GET /api/scans/:owner/:repo` | Loads latest saved `ScanReport` from KV |
-| `POST /api/action/pr` | Body: `{ repo, findingId }` → creates branch, commits patch, opens real GitHub PR |
-| `POST /api/action/email` | Body: `{ repo, findingId? }` → sends Cloudflare Email alert |
-| `scheduled()` | Cloudflare Cron (`0 */6 * * *`) — re-scans connected repos, alerts only on new findings |
-
----
-
-## 7. Demo Repo (`breakline-demo-app`)
-
-1 tiny public repo with 5 files so the live stage demo hits every feature in 1 click:
-1. `package.json` — `axios: "1.6.0"` *(real live OSV.dev CVE → Auto-Raises GitHub Fix PR)*, `stripe: "12.0.0"`, `openai: "4.0.0"`, `@anthropic-ai/sdk: "0.20.0"`
-2. `src/agent.ts` — hardcoded `claude-3-5-sonnet-20240620` & `gpt-4-turbo-preview` *(P0/P1 Model Deprecation + cheaper swap + Auto-PR)*
-3. `src/billing.ts` — legacy Stripe `/v1/charges` *(P0 Breaking API → explicitly Skips Auto-PR for human review!)*
-4. `src/crustdata.ts` — `api.crustdata.com` missing `x-api-version` header
-5. `README.md` — outdated references to `claude-3-5-sonnet-20240620` and `/v1/charges` *(Stale Doc Detection)*
-
----
-
-## 8. Execution Schedule (1:05 PM → 5:00 PM Code Freeze)
-
-| Time | Milestone | Done When |
+| API | Calls | Notes |
 |---|---|---|
-| **1:05 – 1:30** | **Worker Scaffold + KV + Demo Repo** | `wrangler.toml` with KV, AI, Email, Cron; `wrangler deploy` live on `workers.dev`; `breakline-demo-app` pushed. |
-| **1:30 – 2:15** | **GitHub PAT + Detector + OSV.dev** | PAT verify + repo list works; `detector.ts` extracts packages, APIs, models & secrets; `security.ts` returns live OSV.dev CVEs. |
-| **2:15 – 3:00** | **Crustdata Crawler + Workers AI Analyzer** | `crawler.ts` crawls official changelogs + KV cache; `analyzer.ts` (`@cf/openai/gpt-oss-120b`) scores `P0`/`P1`/`P2`/`SKIP`, writes diffs & model swaps. |
-| **3:00 – 3:30** | **GitHub Auto-PR + Cloudflare Email** | Real PR created on `breakline-demo-app`; real alert email delivered via `env.SEND_EMAIL`. |
-| **3:30 – 4:15** | **Seamless 3-Step Dashboard** | `public/index.html` wired end-to-end (PAT Connect → Repo Picker → Live Dashboard) → **RING THE BELL!** |
-| **4:15 – 5:00** | **Polish + Judge Repo Test + Rehearsal** | Test 1 random public repo, verify Cron, rehearse 3-minute pitch twice before **5:00 PM freeze**. |
+| GitHub REST | `GET /repos/{o}/{r}`, `GET /repos/{o}/{r}/git/trees/{branch}?recursive=1`, `GET /repos/{o}/{r}/contents/{path}` with `Accept: application/vnd.github.raw+json`, `GET /user/repos?sort=pushed&per_page=30` | `permissions.push` decides `canOpenPr`. Check `truncated` on the tree |
+| GitHub fix PR | get ref, create ref, get file, put file, create pull | 5 calls. A 422 on create ref means the branch exists |
+| OSV.dev | `POST /v1/querybatch`, then `POST /v1/query` per vulnerable package | Batch returns IDs only. No auth |
+| npm registry | `GET https://registry.npmjs.org/<name>/<version>` | Confirms the target version exists |
+| Crustdata | `POST /web/search/live`, `POST /web/enrich/live` | `authorization: Bearer`, `x-api-version: 2025-11-01`. 1 credit per 10 results, 1 per page |
+| Workers AI | `env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", { messages, response_format })` | JSON mode can fail and does not stream |
+| Jira Cloud | `POST /rest/api/3/issue` | Basic auth with email and API token |
+| Cloudflare Email | `env.SEND_EMAIL.send({ to, from, subject, text, html })` | Sender domain must be set up on the account |
+
+`wrangler.toml` bindings:
+
+```toml
+[[kv_namespaces]]
+binding = "BREAKLINE_KV"
+id = "<kv id>"
+
+[ai]
+binding = "AI"
+
+[assets]
+directory = "./public"
+
+[triggers]
+crons = ["0 */6 * * *"]
+
+[[send_email]]
+name = "SEND_EMAIL"
+```
+
+Secrets go in with `wrangler secret put` (`ACCESS_KEY`, `GITHUB_TOKEN`, `CRUSTDATA_API_KEY`, the Jira values) and in `.dev.vars` for local runs. Add `.dev.vars` and `.wrangler/` to `.gitignore`.
+
+---
+
+## 5. Worker HTTP API
+
+Every `/api/*` route needs `Authorization: Bearer <ACCESS_KEY>` and answers `401` without it. Errors are `{ "error": { "code": "...", "message": "..." } }`.
+
+| Method and route | Body | Answer |
+|---|---|---|
+| `GET /` | | `public/index.html` from Static Assets |
+| `GET /api/repos` | | `{ repos: [{ fullName, defaultBranch, canOpenPr, lastScannedAt? }] }`: the token's repos plus repos scanned before |
+| `POST /api/scan` | `{ repo, branch?, autoPr?, autoJira?, autoEmail? }` | `application/x-ndjson` stream of `ScanEvent` lines. The last line is `done` or `error` |
+| `GET /api/scans/:owner/:repo` | | Latest `ScanReport`, or `404` |
+| `POST /api/action/pr` | `{ repo, findingId }` | `{ prUrl, draft }`. `409` with the reasons when the decision is `manual_only` or `canOpenPr` is false |
+| `POST /api/action/jira` | `{ repo, findingId }` | `{ jiraKey, jiraUrl }`, or `{ preview: true, ticket }` when Jira is not configured |
+| `POST /api/action/email` | `{ repo, findingId? }` | `{ emailSentAt }`, or `{ preview: true, message }`. Without `findingId` it sends a P0/P1 digest |
+| `GET /api/config` | | `{ integrations: { github, crustdata, jira, email }, toggles }`: booleans only, never values |
+| `POST /api/config` | `{ autoPr?, autoJira?, autoEmail? }` | Saved toggles. It accepts no URLs and no credentials |
+| `scheduled()` | | Cron `0 */6 * * *`: re-scan connected repos, alert only on findings not alerted before |
+
+---
+
+## 6. KV schema (`BREAKLINE_KV`)
+
+| Key | Value | TTL |
+|---|---|---|
+| `repos:connected` | `string[]` of `owner/repo` | none |
+| `scan:<owner>/<repo>` | latest `ScanReport` | none |
+| `crawl:<vendor>` | change items plus source URLs | 1 hour |
+| `lifecycle:<provider>` | parsed model lifecycle rows | 6 hours |
+| `dedupe:pr:<owner>/<repo>:<findingId>` | PR URL | none |
+| `dedupe:jira:<owner>/<repo>:<findingId>` | ticket key and URL | none |
+| `dedupe:email:<owner>/<repo>:<findingId>` | sent time | none |
+| `config:toggles` | `{ autoPr, autoJira, autoEmail }` | none |
+
+No credentials and no raw secret values are ever written to KV.
+
+---
+
+## 7. Demo repo (`breakline-demo-app`)
+
+One small public repo, about 6 files, no lockfile (so the dependency bump is a one-file change).
+
+1. **`package.json`**: `axios: "1.6.0"`, `stripe: "12.0.0"`, `openai: "4.0.0"`, `@anthropic-ai/sdk: "0.20.0"`.
+   - Checked today: `axios@1.6.0` has 31 OSV advisories (13 high). The PR bumps it to `1.20.0`, the lowest 1.x version that fixes all of them (checked: zero advisories). The other three have no advisories.
+2. **`src/agent.ts`**: hard-codes `"claude-3-5-sonnet-20240620"` and `"gpt-4-turbo-preview"`.
+   - Checked today: the first was retired on 28 Oct 2025 (replacement `claude-sonnet-5-5`). The second was shut down on 26 Mar 2026 (replacement `gpt-5`). Both are **P0, calls to them already fail**, and both get an `auto_pr` one-line swap.
+   - For the cheaper-model card, add one model that is still active and has a cheaper sibling. Pick it from the provider's pricing page and put both prices in `data/model-prices.json`.
+3. **`src/billing.ts`**: calls `GET https://api.stripe.com/v1/invoices/upcoming`.
+   - Checked today: removed in Stripe API version `2025-03-31.basil` in favour of Create Preview Invoice, which needs different parameters. A breaking change with a call site in billing code is **P0** and **`manual_only`**: "Auto-PR skipped: API migration changes request parameters".
+4. **`src/crustdata.ts`**: calls `https://api.crustdata.com` without the `x-api-version` header. The docs require it on every request.
+5. **`README.md`**: mentions `claude-3-5-sonnet-20240620` and `/v1/invoices/upcoming`, which gives the stale-docs hits.
+6. **`breakline.evals.json`** (optional): up to 10 cases for the cheaper-model eval.
+
+Do not commit a real-looking API key to this repo.
+
+---
+
+## 8. Schedule, re-planned at 2:00 PM
+
+Three tracks in parallel. Each row ends with something that runs.
+
+| Time | Track A: scan | Track B: actions and demo repo | Track C: dashboard |
+|---|---|---|---|
+| 2:15 – 2:45 | Worker scaffold, KV, access key, first deploy | Push `breakline-demo-app`, create the GitHub token, Jira project | Page shell, repo picker, access key prompt |
+| 2:45 – 3:30 | Repo reader, detector, dependency scanner. `POST /api/scan` streams a real axios finding | PR creator against the demo repo: axios bump opens a real PR | Read the stream, live stepper, KPI strip |
+| 3:30 – 4:00 | AI model scanner: lifecycle from the official pages through Crustdata | Model swap PR. Jira ticket | Finding cards, diff preview, PR and Jira buttons |
+| 4:00 – 4:30 | API change scanner (seed rules, then live discovery), docs scanner | Email if a domain exists, cron handler | Filter tabs, reasons on skipped PRs, warnings |
+| 4:30 – 5:00 | Freeze. Scan one unknown public repo. Rehearse the demo twice | | |
+
+If a row slips, drop from the bottom of the table in section 1. Never drop the real PR.
+
+---
+
+## 9. Three-minute demo script
+
+1. **0:00 – 0:30, the hook.** "Apps break quietly from three things nobody tracks well: new CVEs, vendor API changes and AI model shutdowns. Breakline finds them in your repo and fixes the safe ones."
+2. **0:30 – 1:15, one-click scan.** Open the dashboard, pick `breakline-demo-app`, watch the stepper: packages, models and API calls detected, OSV checked, official pages read through Crustdata, changes that touch nothing in the repo filtered out.
+3. **1:15 – 2:30, real work.**
+   - **`axios@1.6.0`**: 31 advisories in one card. Click **Raise Fix PR** and open the real PR that bumps it to 1.20.0.
+   - **`claude-3-5-sonnet-20240620`**: "This model was retired on 28 Oct 2025, so this call already fails." Show the official page link, the listed replacement, the `src/agent.ts` diff and the stale `README.md` line.
+   - **`src/billing.ts`**: "Auto-PR skipped: API migration changes request parameters." Click **Create Jira ticket** and show the real P0 ticket.
+4. **2:30 – 3:00, live test.** "Give me any public GitHub repo." Scan it. The PR button is off because the repo is not ours, and the card says so.
+
+Every number said on stage must come from that day's scan. Savings figures stay off the script until the price table is filled from the pricing pages.
