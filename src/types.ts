@@ -173,6 +173,16 @@ export interface ScanReport {
   crawlSources: Array<{ vendor: string; method: string; url: string }>;
   scheduleHours: number;
   autoPrOnCron: boolean;
+  autoEmailLogs: Array<{
+    category: "security_cve" | "api_breaking" | "model_deprecation";
+    label: string;
+    count: number;
+    to: string;
+    delivered: boolean;
+    mode: string;
+    subject: string;
+    error?: string;
+  }>;
   scannedAt: string;
   durationMs: number;
   steps: string[];

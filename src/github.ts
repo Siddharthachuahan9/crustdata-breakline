@@ -39,13 +39,37 @@ function encodeBase64Utf8(str: string): string {
   return btoa(bin);
 }
 
-export async function verifyGitHubToken(token: string): Promise<{ login: string; avatar_url: string; name: string | null }> {
+export async function verifyGitHubToken(token: string): Promise<{
+  login: string;
+  avatar_url: string;
+  name: string | null;
+  email: string | null;
+}> {
   const res = await fetch(`${GH_API}/user`, { headers: ghHeaders(token) });
   if (!res.ok) {
     throw new Error(`Invalid GitHub PAT (${res.status})`);
   }
-  const data = (await res.json()) as { login: string; avatar_url: string; name: string | null };
-  return data;
+  const data = (await res.json()) as { login: string; avatar_url: string; name: string | null; email: string | null };
+  let email = data.email || null;
+
+  // If GitHub profile email is private, fetch primary verified email via /user/emails
+  if (!email) {
+    try {
+      const emRes = await fetch(`${GH_API}/user/emails`, { headers: ghHeaders(token) });
+      if (emRes.ok) {
+        const emails = (await emRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
+        email =
+          emails.find((e) => e.primary && e.verified)?.email ||
+          emails.find((e) => e.verified && !e.email.endsWith("users.noreply.github.com"))?.email ||
+          emails[0]?.email ||
+          null;
+      }
+    } catch {
+      // fallback to null if token lacks user:email scope
+    }
+  }
+
+  return { login: data.login, avatar_url: data.avatar_url, name: data.name, email };
 }
 
 export async function listUserRepos(token: string): Promise<GitHubRepoSummary[]> {

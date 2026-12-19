@@ -9,7 +9,7 @@ import {
 } from "./analyzer";
 import { crawlOfficialChangelogs } from "./crawler";
 import { detectAiModels, detectDependencies, detectExternalApis, detectHardcodedSecrets } from "./detector";
-import { sendBreaklineEmailAlert } from "./email";
+import { sendAutomaticCategoryEmails, sendBreaklineEmailAlert } from "./email";
 import {
   createFixPullRequest,
   fetchRepoFiles,
@@ -44,21 +44,32 @@ async function sha256Hex(input: string): Promise<string> {
  * (cached by SHA-256 token hash in KV for 10m; raw token is never stored).
  * Unauthenticated public scans are isolated under "public".
  */
-async function resolveUserScope(token: string | undefined, env: Env): Promise<string> {
-  if (!token) return "public";
+async function resolveUserIdentity(
+  token: string | undefined,
+  env: Env
+): Promise<{ login: string; email: string | null }> {
+  if (!token) return { login: "public", email: env.ALERT_TO_EMAIL || null };
   const hash = (await sha256Hex(token)).slice(0, 24);
-  const cacheKey = `auth:login:${hash}`;
-  const cached = await env.BREAKLINE_KV.get(cacheKey).catch(() => null);
-  if (cached) return cached;
+  const cacheKey = `auth:id:${hash}`;
+  const cached = (await env.BREAKLINE_KV.get(cacheKey, "json").catch(() => null)) as {
+    login?: string;
+    email?: string | null;
+  } | null;
+  if (cached?.login) return { login: cached.login, email: cached.email ?? null };
 
   try {
     const user = await verifyGitHubToken(token);
-    const login = user.login.toLowerCase();
-    await env.BREAKLINE_KV.put(cacheKey, login, { expirationTtl: 600 }).catch(() => {});
-    return login;
+    const id = { login: user.login.toLowerCase(), email: user.email || null };
+    await env.BREAKLINE_KV.put(cacheKey, JSON.stringify(id), { expirationTtl: 600 }).catch(() => {});
+    return id;
   } catch {
-    return "public";
+    return { login: "public", email: env.ALERT_TO_EMAIL || null };
   }
+}
+
+async function resolveUserScope(token: string | undefined, env: Env): Promise<string> {
+  const id = await resolveUserIdentity(token, env);
+  return id.login;
 }
 
 const kRepos = (user: string) => `u:${user}:repos`;
@@ -133,9 +144,10 @@ async function runRepositoryScan(params: {
   env: Env;
   ghToken?: string;
   forceFullScan?: boolean;
+  alertEmail?: string;
 }): Promise<ScanReport> {
   const start = Date.now();
-  const { userScope, repo, env, ghToken, forceFullScan } = params;
+  const { userScope, repo, env, ghToken, forceFullScan, alertEmail } = params;
   const steps: string[] = [];
 
   const meta = await getRepoMeta(repo, ghToken);
@@ -259,9 +271,11 @@ async function runRepositoryScan(params: {
   const savedSched = (await env.BREAKLINE_KV.get(kSched(userScope, repo), "json").catch(() => null)) as {
     intervalHours?: number;
     autoPrOnCron?: boolean;
+    alertEmail?: string;
   } | null;
   const scheduleHours = savedSched?.intervalHours ?? 6;
   const autoPrOnCron = savedSched?.autoPrOnCron ?? true;
+  const resolvedAlertEmail = alertEmail?.trim() || savedSched?.alertEmail || env.ALERT_TO_EMAIL;
 
   const report: ScanReport = {
     scanId: `scan-${Date.now().toString(36)}`,
@@ -276,6 +290,7 @@ async function runRepositoryScan(params: {
     crawlSources: crawled.map((c) => ({ vendor: c.vendor, method: c.sourceMethod, url: c.officialUrl })),
     scheduleHours,
     autoPrOnCron,
+    autoEmailLogs: [],
     scannedAt: new Date().toISOString(),
     durationMs: Date.now() - start,
     steps,
@@ -292,11 +307,30 @@ async function runRepositoryScan(params: {
       cveCount: cveFindings.length,
       estimatedModelSavingsPct: avgModelSavings,
       prsCreated: allFindings.filter((f) => Boolean(f.actions.prUrl)).length,
-      emailsSent: allFindings.filter((f) => Boolean(f.actions.emailSentAt)).length,
+      emailsSent: 0,
     },
     detectedStack,
     findings: allFindings,
   };
+
+  // Automatically send 1 separate email per issue category (Security, API Changes, AI Models)
+  if (allFindings.length > 0) {
+    const emailLogs = await sendAutomaticCategoryEmails({
+      env,
+      report,
+      toEmail: resolvedAlertEmail,
+    });
+    report.autoEmailLogs = emailLogs;
+    const deliveredCount = emailLogs.filter((e) => e.delivered).length;
+    report.summary.emailsSent = deliveredCount;
+    if (deliveredCount > 0) {
+      steps.push(
+        `Auto-emailed ${deliveredCount} separate report(s) (${emailLogs.filter((e) => e.delivered).map((e) => e.label).join(", ")}) to ${emailLogs[0].to}`
+      );
+    } else if (emailLogs.length > 0) {
+      steps.push(`Prepared ${emailLogs.length} category email(s) for ${emailLogs[0].to} (${emailLogs[0].error || "unverified destination"})`);
+    }
+  }
 
   // Persist strictly inside this user's isolated namespace
   await env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
@@ -439,15 +473,22 @@ app.delete("/api/repos/:owner/:name", async (c) => {
   return c.json({ ok: true, userScope, removed: repo, connected: next });
 });
 
-// 4. Run 3-task scan (scoped to user)
+// 4. Run 3-task scan (scoped to user; auto-sends separate category emails to user's GitHub email)
 app.post("/api/scan", async (c) => {
   try {
     const body = (await c.req.json()) as { repo?: string; forceFullScan?: boolean };
     if (!body.repo) return c.json({ error: "Missing repo" }, 400);
     const repo = normalizeRepo(body.repo);
     const ghToken = resolveGitHubToken(c);
-    const userScope = await resolveUserScope(ghToken, c.env);
-    const report = await runRepositoryScan({ userScope, repo, env: c.env, ghToken, forceFullScan: body.forceFullScan });
+    const identity = await resolveUserIdentity(ghToken, c.env);
+    const report = await runRepositoryScan({
+      userScope: identity.login,
+      repo,
+      env: c.env,
+      ghToken,
+      forceFullScan: body.forceFullScan,
+      alertEmail: identity.email || undefined,
+    });
     return c.json(report);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Scan failed" }, 400);
