@@ -2,7 +2,7 @@
 
 Breakline's UI follows the **Cadence** design language. It also uses the **sales-marketing-rooms** variant of Cadence, which is the same system in white, grey and black. The look is Apple-like and calm: a light grey canvas, white cards, hairline borders, very soft shadows, 13px type and compact controls.
 
-> **Rule of colour:** the interface is monochrome. Colour appears only when it **means something**: severity (P0/P1/P2), health status, diffs, and links to external sources. Primary actions are black (white in dark mode), as in sales-marketing-rooms. Cadence's system blue is used only for *info / P2* and for links.
+> **Rule of colour:** the interface is monochrome. Colour appears only when it **means something**: severity (P0/P1/P2), health status, diffs, and links to external sources. Primary actions use the brand indigo (§9). Cadence's system blue is used only for *info / P2* and for links.
 
 All tokens are CSS custom properties defined in `public/index.html` (`:root` and `[data-theme="dark"]`). Components must use the tokens; never hard-code hex values in markup.
 
@@ -238,30 +238,39 @@ Set it with `data-theme="dark"` on `<html>`. The user's choice is saved in `loca
 
 ---
 
-## 9. Palette options (being evaluated)
+## 9. Brand palette: Indigo Night (chosen)
 
-The UI ships a **palette tester**: a *Palette* button in the bottom-right, or press `P` to cycle. It changes the neutrals and the primary colour, so we can pick a brand direction by looking at the real product. Severity colours (danger, warning, info, success) are deliberately **fixed** across palettes, so P0/P1/P2 always mean the same thing.
+Indigo Night won the palette test and is now the base token set; the tester and the other five palettes (Monochrome, Cadence Blue, Guardian Teal, Iris, Sand) were removed. It replaces the neutrals and primary in §1:
 
-| id | Name | Light primary | Dark primary | Character |
-|---|---|---|---|---|
-| `mono` | Monochrome *(default)* | `#171717` | `#f5f5f7` | sales-marketing-rooms; black and white |
-| `cadence` | Cadence Blue | `#007aff` | `#0a84ff` | Cadence; Apple system blue |
-| `indigo` | Indigo Night | `#4f46e5` | `#818cf8` | Cool slate neutrals; deep navy dark mode |
-| `teal` | Guardian Teal | `#0f766e` | `#2dd4bf` | Calm, "security" feel |
-| `iris` | Iris | `#7c3aed` | `#a78bfa` | Violet; AI-forward |
-| `sand` | Sand | `#1c1917` | `#f5f2ee` | Warm stone neutrals; black primary |
+| Token | Light | Dark |
+|---|---|---|
+| `--canvas` | `#f6f7fb` | `#0b0d14` |
+| `--surface` / `--surface-elev` | `#ffffff` / `#ffffff` | `#141724` / `#1c2031` |
+| `--border` / `--border-strong` | `#e6e8f0` / `#d2d6e2` | `#262b3d` / `#343a52` |
+| `--text` / `--muted` / `--faint` | `#111827` / `#5b6275` / `#9aa1b2` | `#eef0f7` / `#9aa1b8` / `#646b82` |
+| `--fill` / `--fill-strong` | `#f1f3f9` / `#e5e8f2` | `#1c2031` / `#262b3d` |
+| `--primary` / `--primary-hover` / `--primary-fg` | `#4f46e5` / `#4338ca` / `#ffffff` | `#818cf8` / `#a5b4fc` / `#0b0d14` |
+| `--nav-active` | `var(--primary)` | `var(--primary)` |
 
-- **Applied with:** `data-palette="<id>"` on `<html>`, next to `data-theme`. Palette rules are written as `[data-theme="light"][data-palette=…]` and `[data-theme="dark"][data-palette=…]`, so a light override never leaks into dark mode.
-- **Choice is stored:** in `localStorage` (`breakline_palette`).
-- **To share one:** use `?palette=<id>`, e.g. `/?palette=indigo`.
-- **Coloured palettes** also set `--nav-active: var(--primary)`, so the active nav item and repo take the accent colour, as in Cadence.
-- **Once a palette is chosen:** fold it into the base `:root` / `[data-theme="dark"]` tokens and delete the tester.
+The severity colours (danger, warning, info, success) are unchanged. Primary actions are indigo, not black.
 
 ---
 
 ## 10. Repo sections live in the sidebar
 
 There are no page tabs. The open repo expands in the sidebar into an indented sub-menu (`.subnav`, with a hairline guide on the left): **Issues · Stack · Job history · Settings**. Each item has a 15px icon and a neutral count. The active item gets `--fill` and `--nav-active` text. When the sidebar is collapsed, the sub-menu becomes four icon buttons under the open repo's tile. The page shows the current section as a `.t-heading` title with a count. (A tab-style tester was tried and removed once tabs moved into the sidebar.)
+
+---
+
+## 11. Product tour
+
+This follows the shared `Tour` in sales-marketing-rooms, which comes from Cadence. The page dims (`0 0 0 9999px rgb(0 0 0/.5)`) apart from a rounded spotlight, 6px larger than the target. Next to it is a 320px card (`--surface`, `--r-xl`, `--sh-pop`) containing *Step X of N*, a `.t-heading` title, muted body text, **Skip tour** on the left, and **Back** / **Next → Finish** on the right.
+
+- Steps point at `[data-tour="…"]` anchors: `nav-overview`, `add-repo`, `repo-list`, `repo-sections`, `issue`, `run-now`, `collapse` and `take-tour`. A step may switch page first (`onEnter`).
+- The card goes on the step's preferred side and flips when that side has no room. If a target isn't visible within 3s, the card is centred over a full dim.
+- **Esc** skips, and **←/→** step through.
+- The tour starts automatically once per browser after the first landing in the app. It remembers completion in `localStorage` under `breakline:tour:v1`; bump the version to show a changed tour again. The **?** button in the sidebar footer replays it.
+- Repo steps only appear when at least one repo is monitored.
 
 ---
 

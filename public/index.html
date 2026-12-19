@@ -5,14 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Breakline — Autonomous Repo & Model Guardian</title>
   <script>
-    // Apply theme + palette before first paint (DESIGN_SYSTEM.md §7, §9)
+    // Apply theme before first paint (DESIGN_SYSTEM.md §7)
     (function () {
       var t = localStorage.getItem("breakline_theme");
       if (!t) t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       document.documentElement.setAttribute("data-theme", t);
-      var q = new URLSearchParams(location.search).get("palette");
-      if (q) localStorage.setItem("breakline_palette", q);
-      document.documentElement.setAttribute("data-palette", q || localStorage.getItem("breakline_palette") || "mono");
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -21,17 +18,18 @@
   <style>
     /* ───────────── Tokens (DESIGN_SYSTEM.md §1–3) ───────────── */
     :root {
-      --canvas: #f7f7f7; --surface: #ffffff; --surface-elev: #ffffff;
-      --border: #ebebeb; --border-strong: #d1d1d1;
-      --text: #171717; --muted: #5c5c5c; --faint: #a3a3a3;
-      --fill: #f5f5f5; --fill-strong: #ebebeb;
-      --primary: #171717; --primary-hover: #262626; --primary-fg: #ffffff; --ring: rgb(23 23 23 / .55); --focus: rgb(23 23 23 / .12);
+      /* Indigo Night (light) — the chosen Breakline palette */
+      --canvas: #f6f7fb; --surface: #ffffff; --surface-elev: #ffffff;
+      --border: #e6e8f0; --border-strong: #d2d6e2;
+      --text: #111827; --muted: #5b6275; --faint: #9aa1b2;
+      --fill: #f1f3f9; --fill-strong: #e5e8f2;
+      --primary: #4f46e5; --primary-hover: #4338ca; --primary-fg: #ffffff; --ring: rgb(79 70 229 / .55); --focus: rgb(79 70 229 / .16);
       --info: #007aff; --info-soft: #ebf3ff;
       --success: #1fc16b; --success-soft: #e0faec;
       --warning: #e96d50; --warning-soft: #fff3eb;
       --danger: #df2020; --danger-soft: #fdecec;
       --notify: #df2020;
-      --nav-active: var(--text);
+      --nav-active: var(--primary);
       --r-sm: 8px; --r: 10px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-2xl: 24px;
       --sh-xs: 0 1px 2px rgb(0 0 0 / .04);
       --sh-sm: 0 1px 2px rgb(0 0 0 / .04), 0 1px 3px rgb(0 0 0 / .06);
@@ -45,69 +43,18 @@
       color-scheme: light;
     }
     [data-theme="dark"] {
-      --canvas: #000000; --surface: #1c1c1e; --surface-elev: #2c2c2e;
-      --border: #38383c; --border-strong: #48484c;
-      --text: #f5f5f7; --muted: #98989f; --faint: #6e6e73;
-      --fill: #2c2c2e; --fill-strong: #3a3a3e;
-      --primary: #f5f5f7; --primary-hover: #e5e5ea; --primary-fg: #171717; --ring: rgb(245 245 247 / .55); --focus: rgb(245 245 247 / .14);
+      /* Indigo Night (dark) */
+      --canvas: #0b0d14; --surface: #141724; --surface-elev: #1c2031;
+      --border: #262b3d; --border-strong: #343a52;
+      --text: #eef0f7; --muted: #9aa1b8; --faint: #646b82;
+      --fill: #1c2031; --fill-strong: #262b3d;
+      --primary: #818cf8; --primary-hover: #a5b4fc; --primary-fg: #0b0d14; --ring: rgb(129 140 248 / .6); --focus: rgb(129 140 248 / .22);
       --info: #0a84ff; --info-soft: #122640;
       --success: #30d158; --success-soft: #123020;
       --warning: #ff9f0a; --warning-soft: #382612;
       --danger: #ff453a; --danger-soft: #381e1c;
       --notify: #ff453a;
       color-scheme: dark;
-    }
-
-    /* ───────────── Palette options (DESIGN_SYSTEM.md §9) ─────────────
-       "mono" is the base token set above. Each option overrides neutrals + primary
-       for light and dark. Severity colours (danger/warning/info/success) stay fixed. */
-    [data-theme="light"][data-palette="cadence"] {
-      --canvas: #f5f5f7; --border: #e2e2e6; --border-strong: #d1d1d6; --text: #1d1d1f; --muted: #6e6e75; --faint: #a1a1a6;
-      --fill: #f4f4f7; --fill-strong: #eaeaee; --primary: #007aff; --primary-hover: #006ae0; --primary-fg: #ffffff;
-      --ring: rgb(0 122 255 / .55); --focus: rgb(0 122 255 / .18); --nav-active: var(--primary);
-    }
-    [data-theme="dark"][data-palette="cadence"] {
-      --primary: #0a84ff; --primary-hover: #3296ff; --primary-fg: #ffffff; --ring: rgb(10 132 255 / .6); --focus: rgb(10 132 255 / .25); --nav-active: var(--primary);
-    }
-    [data-theme="light"][data-palette="indigo"] {
-      --canvas: #f6f7fb; --border: #e6e8f0; --border-strong: #d2d6e2; --text: #111827; --muted: #5b6275; --faint: #9aa1b2;
-      --fill: #f1f3f9; --fill-strong: #e5e8f2; --primary: #4f46e5; --primary-hover: #4338ca; --primary-fg: #ffffff;
-      --ring: rgb(79 70 229 / .55); --focus: rgb(79 70 229 / .16); --nav-active: var(--primary);
-    }
-    [data-theme="dark"][data-palette="indigo"] {
-      --canvas: #0b0d14; --surface: #141724; --surface-elev: #1c2031; --border: #262b3d; --border-strong: #343a52;
-      --text: #eef0f7; --muted: #9aa1b8; --faint: #646b82; --fill: #1c2031; --fill-strong: #262b3d;
-      --primary: #818cf8; --primary-hover: #a5b4fc; --primary-fg: #0b0d14; --ring: rgb(129 140 248 / .6); --focus: rgb(129 140 248 / .22); --nav-active: var(--primary);
-    }
-    [data-theme="light"][data-palette="teal"] {
-      --canvas: #f5f8f8; --border: #e2e9e9; --border-strong: #cdd8d8; --text: #0f1a1a; --muted: #536363; --faint: #97a6a6;
-      --fill: #eff4f4; --fill-strong: #e1e9e9; --primary: #0f766e; --primary-hover: #115e59; --primary-fg: #ffffff;
-      --ring: rgb(15 118 110 / .55); --focus: rgb(15 118 110 / .16); --nav-active: var(--primary);
-    }
-    [data-theme="dark"][data-palette="teal"] {
-      --canvas: #050a0a; --surface: #111a1a; --surface-elev: #182424; --border: #243333; --border-strong: #314545;
-      --text: #eef5f5; --muted: #93a6a6; --faint: #5f7272; --fill: #182424; --fill-strong: #243333;
-      --primary: #2dd4bf; --primary-hover: #5eead4; --primary-fg: #042f2e; --ring: rgb(45 212 191 / .6); --focus: rgb(45 212 191 / .2); --nav-active: var(--primary);
-    }
-    [data-theme="light"][data-palette="iris"] {
-      --canvas: #f8f7fb; --border: #ebe8f2; --border-strong: #d6d1e3; --text: #18141f; --muted: #5f5a6b; --faint: #a39eae;
-      --fill: #f3f1f8; --fill-strong: #e8e4f1; --primary: #7c3aed; --primary-hover: #6d28d9; --primary-fg: #ffffff;
-      --ring: rgb(124 58 237 / .55); --focus: rgb(124 58 237 / .16); --nav-active: var(--primary);
-    }
-    [data-theme="dark"][data-palette="iris"] {
-      --canvas: #09070d; --surface: #17141f; --surface-elev: #201c2b; --border: #2e2939; --border-strong: #3d364b;
-      --text: #f3f0f8; --muted: #a39db0; --faint: #6c6578; --fill: #201c2b; --fill-strong: #2e2939;
-      --primary: #a78bfa; --primary-hover: #c4b5fd; --primary-fg: #1a1033; --ring: rgb(167 139 250 / .6); --focus: rgb(167 139 250 / .22); --nav-active: var(--primary);
-    }
-    [data-theme="light"][data-palette="sand"] {
-      --canvas: #f7f5f2; --surface: #fffefc; --surface-elev: #fffefc; --border: #ebe6df; --border-strong: #d6cfc4;
-      --text: #1c1917; --muted: #6b635b; --faint: #a8a097; --fill: #f3efe9; --fill-strong: #e9e3da;
-      --primary: #1c1917; --primary-hover: #292524; --primary-fg: #ffffff; --ring: rgb(28 25 23 / .55); --focus: rgb(28 25 23 / .12);
-    }
-    [data-theme="dark"][data-palette="sand"] {
-      --canvas: #0c0a09; --surface: #1c1917; --surface-elev: #292524; --border: #3a3430; --border-strong: #4a433d;
-      --text: #f5f2ee; --muted: #a8a097; --faint: #6f6760; --fill: #292524; --fill-strong: #3a3430;
-      --primary: #f5f2ee; --primary-hover: #e7e2db; --primary-fg: #1c1917; --ring: rgb(245 242 238 / .55); --focus: rgb(245 242 238 / .14);
     }
 
     /* ───────────── Base ───────────── */
@@ -430,22 +377,17 @@
     @keyframes zoom { from { opacity: 0; transform: scale(.96); } }
     @keyframes slide { from { opacity: 0; transform: translateY(-8px); } }
 
-    /* ───────────── Palette tester ───────────── */
-    .palette-fab { position: fixed; right: 20px; bottom: 20px; z-index: 55; box-shadow: var(--sh-drop); border-radius: 999px; }
-    .palette-panel { position: fixed; right: 20px; bottom: 68px; z-index: 55; width: 320px; background: var(--surface-elev); border: 1px solid var(--border);
-      border-radius: var(--r-xl); box-shadow: var(--sh-pop); padding: 14px; display: flex; flex-direction: column; gap: 12px; animation: zoom .18s var(--ease); transform-origin: bottom right; }
-    .palette-panel .head { display: flex; align-items: center; justify-content: space-between; }
-    .palette-list { display: flex; flex-direction: column; gap: 4px; }
-    .palette-opt { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: var(--r-md);
-      background: none; cursor: pointer; text-align: left; transition: background .15s, border-color .15s; }
-    .palette-opt:hover { background: var(--fill); }
-    .palette-opt.active { border-color: var(--border-strong); background: var(--fill); }
-    .palette-opt .name { font-size: 13px; font-weight: 600; color: var(--text); }
-    .palette-opt .desc { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
-    .palette-opt .tick { margin-left: auto; color: var(--text); }
-    .swatch { display: flex; flex-shrink: 0; width: 44px; height: 28px; border-radius: 8px; overflow: hidden; border: 1px solid rgb(0 0 0 / .08); }
-    .swatch span { flex: 1; }
-    .palette-panel { max-height: calc(100vh - 100px); overflow-y: auto; }
+    /* ───────────── Product tour (as in Cadence / sales-marketing-rooms) ───────────── */
+    .tour-root { position: fixed; inset: 0; z-index: 70; }
+    .tour-root.centered { background: rgb(0 0 0 / .5); animation: fade .18s ease-out; }
+    .tour-spot { position: fixed; border-radius: var(--r-lg); box-shadow: 0 0 0 9999px rgb(0 0 0 / .5); pointer-events: none;
+      transition: top .25s var(--ease), left .25s var(--ease), width .25s var(--ease), height .25s var(--ease); }
+    .tour-card { position: fixed; width: 320px; max-width: calc(100vw - 24px); padding: 16px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--r-xl); box-shadow: var(--sh-pop); animation: zoom .15s var(--ease); }
+    .tour-body { margin-top: 6px; color: var(--muted); line-height: 1.55; }
+    .tour-foot { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .tour-skip { border: 0; background: none; padding: 0; font: 12px var(--font); color: var(--muted); cursor: pointer; }
+    .tour-skip:hover { color: var(--text); }
 
     /* ───────────── Responsive ───────────── */
     @media (max-width: 900px) {
@@ -501,11 +443,11 @@
 
       <div class="sidebar-scroll">
         <nav class="nav">
-          <button class="nav-item" data-nav="overview" onclick="showView('overview')" title="Overview"><i data-icon="dashboard"></i><span>Overview</span><span id="navAttention" class="count-pill hidden"></span><span id="navAttentionDot" class="alert-dot hidden"></span></button>
+          <button class="nav-item" data-nav="overview" data-tour="nav-overview" onclick="showView('overview')" title="Overview"><i data-icon="dashboard"></i><span>Overview</span><span id="navAttention" class="count-pill hidden"></span><span id="navAttentionDot" class="alert-dot hidden"></span></button>
         </nav>
         <div>
           <div class="nav-label t-overline">Repositories</div>
-          <div id="sidebarRepos" class="nav"></div>
+          <div id="sidebarRepos" class="nav" data-tour="repo-list"></div>
         </div>
       </div>
 
@@ -518,11 +460,12 @@
           </div>
         </div>
         <button id="connectBtnTop" onclick="showView('connect')" class="btn btn-secondary btn-sm" style="flex:1"><i data-icon="github"></i><span class="lbl">Connect</span></button>
+        <button class="btn btn-ghost btn-icon btn-sm" id="btnTour" data-tour="take-tour" onclick="startTour()" title="Take the tour" aria-label="Take the tour"><i data-icon="help"></i></button>
         <button class="btn btn-ghost btn-icon btn-sm" id="themeToggle" onclick="toggleTheme()" title="Toggle dark mode"></button>
         <button class="btn btn-ghost btn-icon btn-sm hidden" id="btnDisconnect" onclick="disconnectPat()" title="Disconnect GitHub"><i data-icon="log-out"></i></button>
       </div>
       </div>
-      <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" aria-label="Collapse sidebar"></button>
+      <button class="sidebar-toggle" id="sidebarToggle" data-tour="collapse" onclick="toggleSidebar()" aria-label="Collapse sidebar"></button>
       </div>
     </aside>
 
@@ -536,7 +479,7 @@
             <p id="overviewSub" class="muted" style="margin-top:4px"></p>
           </div>
           <div class="actions">
-            <button class="btn btn-primary btn-sm" onclick="showView('picker')"><i data-icon="plus"></i> Add repository</button>
+            <button class="btn btn-primary btn-sm" data-tour="add-repo" onclick="showView('picker')"><i data-icon="plus"></i> Add repository</button>
           </div>
         </header>
         <div id="overviewStats" class="card stats"></div>
@@ -600,7 +543,7 @@
           </div>
           <div class="header-right">
             <div class="actions">
-              <button id="btnRescan" onclick="rescanActive()" class="btn btn-primary btn-sm" title="Check what changed since the last run"><i data-icon="play"></i> Run now</button>
+              <button id="btnRescan" data-tour="run-now" onclick="rescanActive()" class="btn btn-primary btn-sm" title="Check what changed since the last run"><i data-icon="play"></i> Run now</button>
               <button class="btn btn-secondary btn-icon btn-sm" id="btnMore" onclick="toggleMenu()" title="More actions"><i data-icon="more"></i></button>
               <div id="moreMenu" class="menu hidden"></div>
             </div>
@@ -678,17 +621,10 @@
     </div>
   </div>
 
-  <!-- ═════════════ PALETTE TESTER ═════════════ -->
-  <button class="btn btn-secondary btn-sm palette-fab" onclick="togglePalettePanel()" title="Try colour palettes"><i data-icon="palette"></i> Appearance</button>
-  <div id="palettePanel" class="palette-panel hidden" role="dialog" aria-label="Colour palette">
-    <div class="head">
-      <span class="t-overline">Appearance</span>
-      <button class="close-disc" style="width:24px;height:24px" onclick="togglePalettePanel(false)" aria-label="Close"><i data-icon="x"></i></button>
-    </div>
-    <div class="seg" id="themeSeg"></div>
-    <div class="t-overline" style="margin-top:2px">Colour palette</div>
-    <div class="palette-list" id="paletteList"></div>
-    <div class="t-meta">Saved in this browser. Share with <span class="mono">?palette=id</span>. Press <span class="mono">P</span> to cycle.</div>
+  <!-- ═════════════ TOUR ═════════════ -->
+  <div id="tourRoot" class="tour-root hidden">
+    <div id="tourSpot" class="tour-spot hidden"></div>
+    <div id="tourCard" class="tour-card hidden" role="dialog" aria-modal="true" aria-labelledby="tourTitle"></div>
   </div>
 
   <!-- ═════════════ TOAST ═════════════ -->
@@ -723,13 +659,13 @@
       trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
       sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
       moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
-      palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
       calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
       history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
       layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
       settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
       branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
       commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
+      help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
       inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     };
     function icon(name) {
@@ -794,7 +730,7 @@
       toastTimer = setTimeout(() => el.classList.add("hidden"), 3800);
     }
 
-    /* ───────────── Theme & palette ───────────── */
+    /* ───────────── Theme ───────────── */
     function renderThemeToggle() {
       const dark = document.documentElement.getAttribute("data-theme") === "dark";
       const b = document.getElementById("themeToggle");
@@ -808,49 +744,6 @@
       document.documentElement.setAttribute("data-theme", next);
       localStorage.setItem("breakline_theme", next);
       renderThemeToggle();
-      renderPalettePanel();
-    }
-
-    // Swatches: [canvas, surface, primary, text] for light / dark
-    const PALETTES = [
-      { id: "mono", name: "Monochrome", desc: "Black & white (sales-marketing-rooms)", light: ["#f7f7f7", "#ffffff", "#171717", "#5c5c5c"], dark: ["#000000", "#1c1c1e", "#f5f5f7", "#98989f"] },
-      { id: "cadence", name: "Cadence Blue", desc: "Apple system blue (Cadence)", light: ["#f5f5f7", "#ffffff", "#007aff", "#1d1d1f"], dark: ["#000000", "#1c1c1e", "#0a84ff", "#f5f5f7"] },
-      { id: "indigo", name: "Indigo Night", desc: "Cool slate with indigo accent", light: ["#f6f7fb", "#ffffff", "#4f46e5", "#111827"], dark: ["#0b0d14", "#141724", "#818cf8", "#eef0f7"] },
-      { id: "teal", name: "Guardian Teal", desc: "Calm teal, security feel", light: ["#f5f8f8", "#ffffff", "#0f766e", "#0f1a1a"], dark: ["#050a0a", "#111a1a", "#2dd4bf", "#eef5f5"] },
-      { id: "iris", name: "Iris", desc: "Violet accent, AI-forward", light: ["#f8f7fb", "#ffffff", "#7c3aed", "#18141f"], dark: ["#09070d", "#17141f", "#a78bfa", "#f3f0f8"] },
-      { id: "sand", name: "Sand", desc: "Warm stone neutrals, black primary", light: ["#f7f5f2", "#fffefc", "#1c1917", "#6b635b"], dark: ["#0c0a09", "#1c1917", "#f5f2ee", "#a8a097"] },
-    ];
-    function currentPalette() { return document.documentElement.getAttribute("data-palette") || "mono"; }
-    function setPalette(id, announce = true) {
-      if (!PALETTES.some((p) => p.id === id)) id = "mono";
-      document.documentElement.setAttribute("data-palette", id);
-      localStorage.setItem("breakline_palette", id);
-      const url = new URL(location.href);
-      url.searchParams.set("palette", id);
-      history.replaceState(null, "", url);
-      renderPalettePanel();
-      if (announce) showToast(`Palette: ${PALETTES.find((p) => p.id === id).name}`, false);
-    }
-    function togglePalettePanel(force) {
-      const el = document.getElementById("palettePanel");
-      const open = force ?? el.classList.contains("hidden");
-      el.classList.toggle("hidden", !open);
-      if (open) renderPalettePanel();
-    }
-    function renderPalettePanel() {
-      const dark = document.documentElement.getAttribute("data-theme") === "dark";
-      const cur = currentPalette();
-      document.getElementById("themeSeg").innerHTML =
-        `<button class="seg-btn ${dark ? "" : "active"}" onclick="setTheme('light')">${icon("sun")} Light</button>` +
-        `<button class="seg-btn ${dark ? "active" : ""}" onclick="setTheme('dark')">${icon("moon")} Dark</button>`;
-      document.getElementById("paletteList").innerHTML = PALETTES.map((p) => {
-        const sw = dark ? p.dark : p.light;
-        return `<button class="palette-opt ${p.id === cur ? "active" : ""}" onclick="setPalette('${p.id}')">
-            <span class="swatch"><span style="background:${sw[0]}"></span><span style="background:${sw[1]}"></span><span style="background:${sw[2]};flex:1.6"></span><span style="background:${sw[3]}"></span></span>
-            <span><div class="name">${p.name}</div><div class="desc">${p.desc}</div></span>
-            ${p.id === cur ? `<span class="tick">${icon("check")}</span>` : ""}
-          </button>`;
-      }).join("");
     }
 
     /* ───────────── Sidebar collapse ───────────── */
@@ -895,7 +788,6 @@
       hydrateIcons();
       applySidebar(localStorage.getItem("breakline_sidebar") === "collapsed");
       renderThemeToggle();
-      renderPalettePanel();
       const savedEmail = localStorage.getItem("breakline_email");
       if (savedEmail) document.getElementById("alertEmailInput").value = savedEmail;
 
@@ -945,11 +837,13 @@
 
       await loadRepos();
       showView(landingView());
+      maybeStartTour();
     }
 
     async function continuePublicOnly() {
       await loadRepos();
       showView(landingView());
+      maybeStartTour();
     }
 
     function disconnectPat() {
@@ -1014,7 +908,7 @@
         .map((c) => {
           const active = state.view === "dashboard" && state.report && state.report.repo === c.repo;
           const sub = active
-            ? `<div class="subnav">${REPO_TABS.map(([id, label, ic]) => {
+            ? `<div class="subnav" data-tour="repo-sections">${REPO_TABS.map(([id, label, ic]) => {
                 const n = id === "issues" ? tabCount(id) : 0; // only Issues carries a (red) count
                 return `<button class="sub-item ${state.repoTab === id ? "active" : ""}" onclick="setRepoTab('${id}')" title="${label}">${icon(ic)}<span class="lbl2">${label}</span>${n ? `<span class="count-bubble">${n}</span>` : ""}</button>`;
               }).join("")}</div>`
@@ -1378,7 +1272,7 @@
       }
 
       container.innerHTML = list
-        .map((f) => {
+        .map((f, idx) => {
           const matches = [...f.codeMatches, ...f.staleDocMatches];
           const meta = [CATEGORY_LABEL[f.category] || f.category, f.vendor, matches.length ? `${matches.length} location${matches.length === 1 ? "" : "s"}` : null]
             .filter(Boolean).map(esc).join('<span class="sep">·</span>');
@@ -1414,7 +1308,7 @@
               : `<button data-id="${esc(f.id)}" onclick="raiseFixPr(this.dataset.id, this, true)" class="btn btn-warning-soft btn-sm" title="${esc(f.fixPlan.skipPrReason || "Needs human review")}">${icon("sparkles")} Draft PR with AI</button>`;
 
           return `
-            <article class="card issue ${state.open.has(f.id) ? "open" : ""}" data-id="${esc(f.id)}">
+            <article class="card issue ${state.open.has(f.id) ? "open" : ""}" data-id="${esc(f.id)}" ${idx === 0 ? 'data-tour="issue"' : ""}>
               <button class="issue-head" data-id="${esc(f.id)}" onclick="toggleIssue(this.dataset.id)">
                 <span class="badge badge-sev ${SEVERITY_BADGE[f.severity] || ""}">${esc(f.severity)}</span>
                 <div class="body">
@@ -1654,18 +1548,174 @@
       navigator.clipboard.writeText(text).then(() => showToast("Diff copied"), () => showToast("Error: clipboard not available"));
     }
 
+    /* ───────────── Product tour ─────────────
+       Same model as the shared Tour in sales-marketing-rooms (from Cadence): steps point at
+       [data-tour] elements, may switch page first (onEnter), and fall back to a centred card. */
+    const TOUR_KEY = "breakline:tour:v1"; // bump to show a changed tour to everyone again
+    const TOUR_WAIT_MS = 3000, TOUR_PAD = 6, TOUR_GAP = 12, TOUR_MARGIN = 12;
+    const tour = { open: false, steps: [], i: 0, raf: 0 };
+
+    function tourSteps() {
+      const hasRepos = state.connected.length > 0;
+      const openRepo = () => {
+        if (state.view === "dashboard" && state.report) return;
+        const repo = (state.report && state.report.repo) || state.connected[0].repo;
+        loadOrScanRepo(repo);
+      };
+      return [
+        { id: "intro", title: "Welcome to Breakline",
+          body: "Breakline watches your GitHub repositories for newly reported CVEs, breaking API changes and deprecated AI models, and opens fix PRs for the safe ones. Here's a one-minute tour." },
+        { id: "overview", target: "nav-overview", placement: "right", title: "Overview",
+          body: "Every repository Breakline monitors, sorted so the ones that need attention come first.", onEnter: () => showView("overview") },
+        { id: "add", target: "add-repo", placement: "bottom", title: "Add a repository",
+          body: "Paste any owner/repo or pick from your GitHub repos. The first scan learns the stack; later runs only check what changed.", onEnter: () => showView("overview") },
+        hasRepos && { id: "repos", target: "repo-list", placement: "right", title: "Your repositories",
+          body: "The red badge is the number of open issues. Click a repository to open it." },
+        hasRepos && { id: "sections", target: "repo-sections", placement: "right", title: "Inside a repository",
+          body: "Issues, the detected stack, a job history of every run and what changed, and the repository's settings.", onEnter: openRepo },
+        hasRepos && { id: "issue", target: "issue", placement: "bottom", title: "Every issue comes with its fix",
+          body: "Open an issue to see where it's used, the proposed diff and a one-click fix PR. Risky changes are flagged for review instead.",
+          onEnter: () => { openRepo(); if (state.repoTab !== "issues") setRepoTab("issues"); } },
+        hasRepos && { id: "run", target: "run-now", placement: "bottom", title: "Run now",
+          body: "Checks what changed since the last run. Breakline also runs on the schedule in Settings and emails you the results." },
+        { id: "collapse", target: "collapse", placement: "right", title: "Need more room?",
+          body: "Collapse the sidebar to icons. Your choice is remembered." },
+        { id: "done", target: "take-tour", placement: "top", title: "You're all set",
+          body: "Replay this tour any time from the ? button." },
+      ].filter(Boolean);
+    }
+
+    function startTour() {
+      toggleMenu(false);
+      closeModal();
+      tour.steps = tourSteps();
+      tour.i = 0;
+      tour.open = true;
+      document.getElementById("tourRoot").classList.remove("hidden");
+      showTourStep();
+    }
+
+    function closeTour(completed) {
+      tour.open = false;
+      cancelAnimationFrame(tour.raf);
+      document.getElementById("tourRoot").classList.add("hidden");
+      try { localStorage.setItem(TOUR_KEY, completed ? "done" : "skipped"); } catch {}
+    }
+
+    function tourNext() {
+      if (tour.i >= tour.steps.length - 1) closeTour(true);
+      else { tour.i++; showTourStep(); }
+    }
+    function tourBack() {
+      if (tour.i > 0) { tour.i--; showTourStep(); }
+    }
+
+    /** The first visible element for this anchor; "missing" = not rendered yet, "hidden" = rendered but not shown. */
+    function findTourTarget(target) {
+      const all = Array.from(document.querySelectorAll(`[data-tour="${target}"]`));
+      if (!all.length) return "missing";
+      return all.find((el) => el.getClientRects().length > 0) || "hidden";
+    }
+
+    function showTourStep() {
+      cancelAnimationFrame(tour.raf);
+      const step = tour.steps[tour.i];
+      const n = tour.steps.length, isLast = tour.i === n - 1;
+      const card = document.getElementById("tourCard");
+      card.classList.add("hidden");
+      document.getElementById("tourSpot").classList.add("hidden");
+      if (step.onEnter) step.onEnter();
+      card.innerHTML = `
+        <div class="t-overline">Step ${tour.i + 1} of ${n}</div>
+        <h2 id="tourTitle" class="t-heading" style="margin-top:4px">${esc(step.title)}</h2>
+        <p class="tour-body">${esc(step.body)}</p>
+        <div class="tour-foot">
+          ${isLast ? "<span></span>" : `<button class="tour-skip" onclick="closeTour(false)">Skip tour</button>`}
+          <div style="display:flex;gap:8px">
+            ${tour.i > 0 ? `<button class="btn btn-ghost btn-sm" onclick="tourBack()">Back</button>` : ""}
+            <button class="btn btn-primary btn-sm" id="tourPrimary" onclick="tourNext()">${isLast ? "Finish" : "Next"}</button>
+          </div>
+        </div>`;
+      if (!step.target) { placeTour(null); return; }
+      const started = performance.now();
+      let found = null, scrolled = false;
+      const tick = () => {
+        if (!tour.open || tour.steps[tour.i] !== step) return;
+        if (found && !found.isConnected) found = null; // the sidebar/list re-rendered: look again
+        if (!found) {
+          const r = findTourTarget(step.target);
+          if (r instanceof HTMLElement) {
+            found = r;
+            if (!scrolled) { found.scrollIntoView({ block: "nearest", inline: "nearest" }); scrolled = true; }
+          } else if (r === "hidden" || performance.now() - started > TOUR_WAIT_MS) {
+            placeTour(null);
+            return;
+          }
+        }
+        if (found) placeTour(found.getBoundingClientRect(), step.placement);
+        tour.raf = requestAnimationFrame(tick);
+      };
+      tour.raf = requestAnimationFrame(tick);
+    }
+
+    /** Spotlight `rect` and put the card on the asked side, flipping when there's no room. */
+    function placeTour(rect, placement = "bottom") {
+      const root = document.getElementById("tourRoot"), spot = document.getElementById("tourSpot"), card = document.getElementById("tourCard");
+      const firstShow = card.classList.contains("hidden");
+      card.classList.remove("hidden");
+      const vw = window.innerWidth, vh = window.innerHeight, cw = card.offsetWidth, ch = card.offsetHeight;
+      if (!rect) {
+        root.classList.add("centered");
+        spot.classList.add("hidden");
+        card.style.left = `${Math.max(TOUR_MARGIN, (vw - cw) / 2)}px`;
+        card.style.top = `${Math.max(TOUR_MARGIN, (vh - ch) / 2)}px`;
+      } else {
+        root.classList.remove("centered");
+        spot.classList.remove("hidden");
+        const box = { top: rect.top - TOUR_PAD, left: rect.left - TOUR_PAD, width: rect.width + TOUR_PAD * 2, height: rect.height + TOUR_PAD * 2 };
+        Object.assign(spot.style, { top: `${box.top}px`, left: `${box.left}px`, width: `${box.width}px`, height: `${box.height}px` });
+        const fits = (s) =>
+          s === "right" ? box.left + box.width + TOUR_GAP + cw + TOUR_MARGIN <= vw
+          : s === "left" ? box.left - TOUR_GAP - cw - TOUR_MARGIN >= 0
+          : s === "top" ? box.top - TOUR_GAP - ch - TOUR_MARGIN >= 0
+          : box.top + box.height + TOUR_GAP + ch + TOUR_MARGIN <= vh;
+        const opposite = { top: "bottom", bottom: "top", left: "right", right: "left" };
+        const side = fits(placement) || !fits(opposite[placement]) ? placement : opposite[placement];
+        let top, left;
+        if (side === "right" || side === "left") {
+          top = box.top + box.height / 2 - ch / 2;
+          left = side === "right" ? box.left + box.width + TOUR_GAP : box.left - TOUR_GAP - cw;
+        } else {
+          top = side === "bottom" ? box.top + box.height + TOUR_GAP : box.top - TOUR_GAP - ch;
+          left = box.left + box.width / 2 - cw / 2;
+        }
+        card.style.top = `${Math.max(TOUR_MARGIN, Math.min(top, vh - ch - TOUR_MARGIN))}px`;
+        card.style.left = `${Math.max(TOUR_MARGIN, Math.min(left, vw - cw - TOUR_MARGIN))}px`;
+      }
+      if (firstShow) document.getElementById("tourPrimary")?.focus();
+    }
+
+    /** Opens the tour once per browser, after the first landing in the app. */
+    function maybeStartTour() {
+      let seen = true;
+      try { seen = localStorage.getItem(TOUR_KEY) !== null; } catch {}
+      if (!seen) setTimeout(() => { if (!tour.open && state.view !== "connect") startTour(); }, 600);
+    }
+    window.addEventListener("resize", () => { if (tour.open) showTourStep(); });
+
     /* ───────────── Global listeners ───────────── */
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { closeModal(); togglePalettePanel(false); toggleMenu(false); return; }
-      if (e.key.toLowerCase() !== "p" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^(input|textarea|select)$/i.test(e.target.tagName)) return;
-      const i = PALETTES.findIndex((p) => p.id === currentPalette());
-      setPalette(PALETTES[(i + 1) % PALETTES.length].id);
+      if (tour.open) {
+        if (e.key === "Escape") { e.preventDefault(); closeTour(false); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); tourNext(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); tourBack(); }
+        return;
+      }
+      if (e.key === "Escape") { closeModal(); toggleMenu(false); }
     });
     document.addEventListener("click", (e) => {
       const path = e.composedPath(); // still valid after a popover re-renders the clicked element
       const inside = (sel) => path.some((n) => n.matches && n.matches(sel));
-      if (!inside("#palettePanel") && !inside(".palette-fab")) togglePalettePanel(false);
       if (!inside("#moreMenu") && !inside("#btnMore")) toggleMenu(false);
     });
 
