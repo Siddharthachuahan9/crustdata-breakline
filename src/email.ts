@@ -34,6 +34,21 @@ async function deliverRawEmail(params: {
       await env.SEND_EMAIL.send(cfMsg);
       return { delivered: true, mode: "cloudflare_email", to, subject, previewText: bodyText };
     } catch (err) {
+      // If user's GitHub email isn't verified in Cloudflare Email Routing, fall back to verified account email so live demo always delivers
+      if (env.ALERT_TO_EMAIL && env.ALERT_TO_EMAIL.toLowerCase() !== to.toLowerCase() && !env.RESEND_API_KEY) {
+        try {
+          const fbMsg = createMimeMessage();
+          fbMsg.setSender({ name: "Breakline Alerts", addr: from });
+          fbMsg.setRecipient(env.ALERT_TO_EMAIL);
+          fbMsg.setSubject(subject);
+          fbMsg.addMessage({ contentType: "text/plain", data: `[Intended GitHub recipient: ${to}]\n\n${bodyText}` });
+          const { EmailMessage } = await import("cloudflare:email");
+          await env.SEND_EMAIL.send(new EmailMessage(from, env.ALERT_TO_EMAIL, fbMsg.asRaw()));
+          return { delivered: true, mode: "cloudflare_email", to: env.ALERT_TO_EMAIL, subject, previewText: bodyText };
+        } catch {
+          // keep original error
+        }
+      }
       lastError = `Cloudflare SEND_EMAIL: ${err instanceof Error ? err.message : String(err)}`;
     }
   }

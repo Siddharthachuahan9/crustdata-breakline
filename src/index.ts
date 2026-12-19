@@ -313,7 +313,51 @@ async function runRepositoryScan(params: {
     findings: allFindings,
   };
 
-  // Automatically send 1 separate email per issue category (Security, API Changes, AI Models)
+  // 1. Automatically raise deduplicated Fix PRs for safe P0/P1 issues when autoPrOnCron is enabled & PAT is present
+  if (autoPrOnCron && ghToken) {
+    const candidates = allFindings
+      .filter((f) => (f.severity === "P0" || f.severity === "P1") && f.fixPlan.safeForAutoPr && !f.actions.prUrl && f.fixPlan.targetFile)
+      .slice(0, 2);
+
+    for (const finding of candidates) {
+      try {
+        const targetFile = finding.fixPlan.targetFile!;
+        const currentFile = await getSingleFile(repo, targetFile, branch, ghToken);
+        if (!currentFile) continue;
+        const patchedContent = applyFilePatch(currentFile.content, finding);
+        if (patchedContent === currentFile.content) continue;
+
+        const audit = await reviewPatchRippleImpact({ env, finding, repoFiles: files });
+        finding.actions.aiImpactAudit = audit;
+        const openAsDraft = audit.verdict === "BLOCK_AUTO_PR";
+
+        const pr = await createFixPullRequest({
+          repo,
+          baseBranch: branch,
+          token: ghToken,
+          branchName: `breakline/auto-${finding.id}`,
+          commitMessage: `fix(breakline): ${finding.title.slice(0, 64)}`,
+          prTitle: `[Breakline ${openAsDraft ? "Draft" : "Auto-PR"} ${finding.severity}] ${finding.title}`,
+          draft: openAsDraft,
+          prBody: `## Automatic Fix by Breakline\n\n- **Severity:** \`${finding.severity}\`\n- **Reason:** ${finding.reason}\n- **Official Source:** ${finding.officialUrl}\n- **AI Cross-File Audit (${audit.modelUsed}):** \`${audit.verdict}\` — ${audit.summary}\n\n\`\`\`diff\n${finding.fixPlan.diffPreview}\n\`\`\``,
+          files: [{ path: targetFile, content: patchedContent }],
+        });
+
+        finding.actions.prUrl = pr.prUrl;
+        finding.actions.prNumber = pr.prNumber;
+        await env.BREAKLINE_KV.put(kPrDedupe(userScope, repo, finding.id), JSON.stringify(pr));
+      } catch {
+        // skip if PAT lacks write access on a third-party public repo
+      }
+    }
+    report.summary.prsCreated = allFindings.filter((f) => Boolean(f.actions.prUrl)).length;
+    const autoCount = candidates.filter((f) => Boolean(f.actions.prUrl)).length;
+    if (autoCount > 0) {
+      steps.push(`Automatically raised ${autoCount} verified Fix PR(s) with AI Cross-File Audit`);
+    }
+  }
+
+  // 2. Automatically send 1 separate email per issue category (Security, API Changes, AI Models) — including live PR links!
   if (allFindings.length > 0) {
     const emailLogs = await sendAutomaticCategoryEmails({
       env,
