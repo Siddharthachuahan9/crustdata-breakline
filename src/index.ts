@@ -19,6 +19,7 @@ import {
   listUserRepos,
   verifyGitHubToken,
 } from "./github";
+import { type JobTrigger, deleteJobs, failedJob, listJobs, newJobId, recordJob, scanJobFromReport } from "./history";
 import { extractTrackedPaths, generateBreaklineMd, parseBreaklineMd } from "./manifest";
 import { buildSecretFindings, scanDependenciesWithOsv } from "./security";
 import type { Env, Finding, ScanReport } from "./types";
@@ -425,6 +426,9 @@ app.get("/api/repos", async (c) => {
         repo,
         p0Count: scan?.summary.p0Count || 0,
         p1Count: scan?.summary.p1Count || 0,
+        p2Count: scan?.summary.p2Count || 0,
+        prsCreated: scan?.summary.prsCreated || 0,
+        scheduleHours: scan?.scheduleHours ?? null,
         hasBreaklineMd: scan?.hasBreaklineMd || false,
         scannedAt: scan?.scannedAt || null,
       };
@@ -514,6 +518,7 @@ app.delete("/api/repos/:owner/:name", async (c) => {
   await c.env.BREAKLINE_KV.put(kRepos(userScope), JSON.stringify(next));
   await c.env.BREAKLINE_KV.delete(kSched(userScope, repo)).catch(() => {});
   await c.env.BREAKLINE_KV.delete(kScan(userScope, repo)).catch(() => {});
+  await deleteJobs(c.env, userScope, repo);
   return c.json({ ok: true, userScope, removed: repo, connected: next });
 });
 
@@ -525,14 +530,24 @@ app.post("/api/scan", async (c) => {
     const repo = normalizeRepo(body.repo);
     const ghToken = resolveGitHubToken(c);
     const identity = await resolveUserIdentity(ghToken, c.env);
-    const report = await runRepositoryScan({
-      userScope: identity.login,
-      repo,
-      env: c.env,
-      ghToken,
-      forceFullScan: body.forceFullScan,
-      alertEmail: identity.email || undefined,
-    });
+    const userScope = identity.login;
+    const startedAt = Date.now();
+    const prev = (await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json").catch(() => null)) as ScanReport | null;
+    let report: ScanReport;
+    try {
+      report = await runRepositoryScan({
+        userScope,
+        repo,
+        env: c.env,
+        ghToken,
+        forceFullScan: body.forceFullScan,
+        alertEmail: identity.email || undefined,
+      });
+    } catch (err) {
+      if (prev) await recordJob(c.env, userScope, failedJob({ repo, kind: "scan", trigger: "manual", startedAt, error: err }));
+      throw err;
+    }
+    await recordJob(c.env, userScope, scanJobFromReport({ repo, trigger: "manual", startedAt, prev, report }));
     return c.json(report);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Scan failed" }, 400);
@@ -665,6 +680,16 @@ app.post("/api/action/pr", async (c) => {
 
     await c.env.BREAKLINE_KV.put(kPrDedupe(userScope, repo, finding.id), JSON.stringify(pr));
     await c.env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
+    await recordJob(c.env, userScope, {
+      id: newJobId(),
+      repo,
+      kind: "fix_pr",
+      trigger: "manual",
+      status: "success",
+      startedAt: new Date().toISOString(),
+      summary: `${body.allowAiRewrite ? "AI draft PR" : "Fix PR"} #${pr.prNumber} opened for ${finding.severity} · ${finding.title}`,
+      prs: [{ prUrl: pr.prUrl, prNumber: pr.prNumber, title: finding.title }],
+    });
 
     return c.json({ ok: true, prUrl: pr.prUrl, prNumber: pr.prNumber, audit });
   } catch (err) {
@@ -742,9 +767,18 @@ async function runCronAutopilotForRepo(params: {
   env: Env;
   token?: string;
   autoPrOnCron: boolean;
+  trigger: JobTrigger;
 }): Promise<{ report: ScanReport; autoPrsCreated: Array<{ findingId: string; prUrl: string; prNumber: number }> }> {
-  const { userScope, repo, env, token, autoPrOnCron } = params;
-  const report = await runRepositoryScan({ userScope, repo, env, ghToken: token });
+  const { userScope, repo, env, token, autoPrOnCron, trigger } = params;
+  const startedAt = Date.now();
+  const prev = (await env.BREAKLINE_KV.get(kScan(userScope, repo), "json").catch(() => null)) as ScanReport | null;
+  let report: ScanReport;
+  try {
+    report = await runRepositoryScan({ userScope, repo, env, ghToken: token });
+  } catch (err) {
+    await recordJob(env, userScope, failedJob({ repo, kind: "scan", trigger, startedAt, error: err }));
+    throw err;
+  }
   const autoPrsCreated: Array<{ findingId: string; prUrl: string; prNumber: number }> = [];
 
   if (autoPrOnCron && token) {
@@ -793,6 +827,9 @@ async function runCronAutopilotForRepo(params: {
     }
   }
 
+  // PRs opened by the scan itself and by the extra autopilot pass are both picked up from the report diff.
+  await recordJob(env, userScope, scanJobFromReport({ repo, trigger, startedAt, prev, report }));
+
   return { report, autoPrsCreated };
 }
 
@@ -813,11 +850,19 @@ app.post("/api/cron/run-now", async (c) => {
       env: c.env,
       token,
       autoPrOnCron: sched?.autoPrOnCron ?? true,
+      trigger: "autopilot",
     });
     return c.json({ ok: true, report, autoPrsCreated });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Cron run failed" }, 400);
   }
+});
+
+// 10. Job history for a repo (scoped to user, newest first)
+app.get("/api/history/:owner/:name", async (c) => {
+  const userScope = await resolveUserScope(resolveGitHubToken(c), c.env);
+  const repo = `${c.req.param("owner")}/${c.req.param("name")}`;
+  return c.json({ jobs: await listJobs(c.env, userScope, repo) });
 });
 
 // Static assets fallback
@@ -849,6 +894,7 @@ export default {
           env,
           token: env.GITHUB_TOKEN,
           autoPrOnCron: sched?.autoPrOnCron ?? true,
+          trigger: "schedule",
         });
         await env.BREAKLINE_KV.put(
           kSched(userScope, repo),

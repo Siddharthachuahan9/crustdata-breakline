@@ -1,248 +1,681 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Breakline — Autonomous Repo & Model Guardian</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Apply theme before first paint (DESIGN_SYSTEM.md §7)
+    (function () {
+      var t = localStorage.getItem("breakline_theme");
+      if (!t) t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", t);
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
-    body { background: #09090b; color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-    .diff-del { background: rgba(239, 68, 68, 0.14); color: #fca5a5; }
-    .diff-add { background: rgba(34, 197, 94, 0.14); color: #86efac; }
+    /* ───────────── Tokens (DESIGN_SYSTEM.md §1–3) ───────────── */
+    :root {
+      /* Indigo Night (light) — the chosen Breakline palette */
+      --canvas: #f6f7fb; --surface: #ffffff; --surface-elev: #ffffff;
+      --border: #e6e8f0; --border-strong: #d2d6e2;
+      --text: #111827; --muted: #5b6275; --faint: #9aa1b2;
+      --fill: #f1f3f9; --fill-strong: #e5e8f2;
+      --primary: #4f46e5; --primary-hover: #4338ca; --primary-fg: #ffffff; --ring: rgb(79 70 229 / .55); --focus: rgb(79 70 229 / .16);
+      --info: #007aff; --info-soft: #ebf3ff;
+      --success: #1fc16b; --success-soft: #e0faec;
+      --warning: #e96d50; --warning-soft: #fff3eb;
+      --danger: #df2020; --danger-soft: #fdecec;
+      --notify: #df2020;
+      --nav-active: var(--primary);
+      --r-sm: 8px; --r: 10px; --r-md: 12px; --r-lg: 16px; --r-xl: 20px; --r-2xl: 24px;
+      --sh-xs: 0 1px 2px rgb(0 0 0 / .04);
+      --sh-sm: 0 1px 2px rgb(0 0 0 / .04), 0 1px 3px rgb(0 0 0 / .06);
+      --sh-card: 0 1px 2px rgb(0 0 0 / .04), 0 2px 8px rgb(0 0 0 / .06);
+      --sh-card-hover: 0 2px 4px rgb(0 0 0 / .05), 0 10px 28px -8px rgb(0 0 0 / .10);
+      --sh-drop: 0 4px 16px rgb(0 0 0 / .10), 0 1px 4px rgb(0 0 0 / .06);
+      --sh-pop: 0 16px 48px -12px rgb(0 0 0 / .20), 0 4px 12px -6px rgb(0 0 0 / .10);
+      --ease: cubic-bezier(.32, .72, 0, 1);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+      --mono: ui-monospace, "SF Mono", Menlo, "JetBrains Mono", monospace;
+      color-scheme: light;
+    }
+    [data-theme="dark"] {
+      /* Indigo Night (dark) */
+      --canvas: #0b0d14; --surface: #141724; --surface-elev: #1c2031;
+      --border: #262b3d; --border-strong: #343a52;
+      --text: #eef0f7; --muted: #9aa1b8; --faint: #646b82;
+      --fill: #1c2031; --fill-strong: #262b3d;
+      --primary: #818cf8; --primary-hover: #a5b4fc; --primary-fg: #0b0d14; --ring: rgb(129 140 248 / .6); --focus: rgb(129 140 248 / .22);
+      --info: #0a84ff; --info-soft: #122640;
+      --success: #30d158; --success-soft: #123020;
+      --warning: #ff9f0a; --warning-soft: #382612;
+      --danger: #ff453a; --danger-soft: #381e1c;
+      --notify: #ff453a;
+      color-scheme: dark;
+    }
+
+    /* ───────────── Base ───────────── */
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body { font: 400 13px/18px var(--font); color: var(--text); background: var(--canvas); -webkit-font-smoothing: antialiased; }
+    h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: -.01em; }
+    p { margin: 0; }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; }
+    .hidden { display: none !important; }
+    .mono { font-family: var(--mono); }
+    .num { font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); } .faint { color: var(--faint); }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .t-display { font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -.02em; }
+    .t-page { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; }
+    .t-title { font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -.01em; }
+    .t-heading { font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -.01em; }
+    .t-body { font-size: 14px; line-height: 20px; }
+    .t-meta { font-size: 12px; line-height: 16px; color: var(--muted); }
+    .t-overline { font-size: 10.5px; line-height: 14px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+    .sep { color: var(--faint); margin: 0 6px; }
+    svg.i { width: 16px; height: 16px; flex-shrink: 0; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; }
+    *:hover::-webkit-scrollbar-thumb { background: rgb(128 128 128 / .35); }
+
+    /* ───────────── Buttons ───────────── */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px;
+      border-radius: var(--r-md); border: 1px solid transparent; background: transparent; color: var(--text);
+      font: 500 14px/1 var(--font); white-space: nowrap; cursor: pointer; user-select: none; outline: none;
+      transition: background .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease), opacity .15s; }
+    .btn:active { transform: scale(.98); }
+    .btn:disabled { opacity: .45; pointer-events: none; }
+    .btn:focus-visible { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ring); }
+    .btn-primary { background: var(--primary); color: var(--primary-fg); box-shadow: var(--sh-xs); }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary { background: var(--surface); border-color: var(--border); box-shadow: var(--sh-xs); }
+    .btn-secondary:hover, .btn-ghost:hover { background: var(--fill); }
+    .btn-ghost { color: var(--muted); } .btn-ghost:hover { color: var(--text); }
+    .btn-warning-soft { background: var(--warning-soft); color: var(--warning); border-color: color-mix(in srgb, var(--warning) 30%, transparent); }
+    .btn-warning-soft:hover { border-color: var(--warning); }
+    .btn-success-soft { background: var(--success-soft); color: var(--success); border-color: color-mix(in srgb, var(--success) 30%, transparent); }
+    .btn-link { height: auto; padding: 0; color: var(--info); font-size: 13px; gap: 4px; }
+    .btn-link:hover { text-decoration: underline; }
+    .btn-link svg.i { width: 13px; height: 13px; }
+    .btn-sm { height: 32px; padding: 0 12px; font-size: 13px; gap: 6px; }
+    .btn-sm svg.i { width: 14px; height: 14px; }
+    .btn-lg { height: 44px; padding: 0 24px; font-size: 15px; }
+    .btn-icon { width: 36px; padding: 0; } .btn-icon.btn-sm { width: 32px; }
+    .btn-block { width: 100%; }
+
+    /* ───────────── Badges, dots, counts ───────────── */
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; border: 1px solid transparent;
+      font-size: 11px; line-height: 16px; font-weight: 500; white-space: nowrap; background: var(--fill); color: var(--muted); }
+    .badge-outline { background: transparent; border-color: var(--border); }
+    .badge-info { background: var(--info-soft); color: var(--info); }
+    .badge-success { background: var(--success-soft); color: var(--success); }
+    .badge-warning { background: var(--warning-soft); color: var(--warning); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); }
+    .badge-sev { font-weight: 700; font-family: var(--mono); letter-spacing: .02em; min-width: 34px; justify-content: center; }
+    .badge svg.i { width: 12px; height: 12px; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+    .dot-success { background: var(--success); } .dot-warning { background: var(--warning); }
+    .dot-danger { background: var(--danger); } .dot-info { background: var(--info); }
+    .dot-idle { background: transparent; border: 1.5px solid var(--border-strong); }
+    .count-pill { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--fill-strong); color: var(--muted);
+      font-size: 11px; line-height: 18px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+    .count-bubble { display: inline-flex; align-items: center; justify-content: center; height: 18px; min-width: 18px; padding: 0 5px; border-radius: 999px;
+      background: var(--notify); color: #fff; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+    /* ───────────── Surfaces ───────────── */
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--sh-card); }
+    .card-pad { padding: 20px; }
+    .card-hover { transition: border-color .15s var(--ease), box-shadow .15s var(--ease), transform .15s var(--ease); }
+    .card-hover:hover { border-color: var(--border-strong); box-shadow: var(--sh-card-hover); transform: translateY(-1px); }
+    .card-selected { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary), var(--sh-card); }
+    .callout { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-radius: var(--r-lg); border: 1px solid var(--border); background: var(--fill); }
+    .callout-info { background: var(--info-soft); color: var(--info); border-color: color-mix(in srgb, var(--info) 25%, transparent); }
+    .callout-success { background: var(--success-soft); color: var(--success); border-color: color-mix(in srgb, var(--success) 25%, transparent); }
+    .callout-danger { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
+    .section-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+
+    /* ───────────── Inputs ───────────── */
+    .label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+    .input, .select { width: 100%; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md);
+      background: var(--surface); color: var(--text); font: 13px var(--font); box-shadow: var(--sh-xs); outline: none;
+      transition: border-color .15s, box-shadow .15s; }
+    .input::placeholder { color: var(--faint); }
+    .input:focus, .select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus); }
+    .input.mono { font-family: var(--mono); font-size: 12.5px; }
+    .select { appearance: none; -webkit-appearance: none; padding-right: 30px; cursor: pointer;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 10px center; }
+    .select-auto { width: auto; }
+    .search { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--r-md);
+      background: var(--fill); transition: background .15s, border-color .15s; }
+    .search:focus-within { background: var(--surface); border-color: var(--primary); box-shadow: 0 0 0 3px var(--focus); }
+    .search svg.i { width: 15px; height: 15px; color: var(--muted); }
+    .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: 13px var(--font); color: var(--text); }
+    .search input::placeholder { color: var(--faint); }
+    .check { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
+    .check input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+
+    /* ───────────── Tabs & segmented filters ───────────── */
+    .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+    .filter { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); font: 500 12.5px var(--font); cursor: pointer; transition: all .15s var(--ease); }
+    .filter:hover { color: var(--text); background: var(--fill); }
+    .filter.active { border-color: var(--primary); color: var(--text); }
+    .filter .n { color: var(--faint); font-variant-numeric: tabular-nums; }
+    .seg { display: inline-flex; gap: 4px; height: 32px; padding: 3px; border-radius: var(--r-md); background: var(--fill-strong); width: 100%; }
+    .seg-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 9px; background: none;
+      font: 500 12.5px var(--font); color: var(--muted); cursor: pointer; }
+    .seg-btn svg.i { width: 14px; height: 14px; }
+    .seg-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--sh-xs); }
+
+    /* ───────────── App shell ───────────── */
+    .app { display: flex; min-height: 100vh; }
+    /* Floating sidebar (sales-marketing-rooms viewer): inset card, collapsible to an icon rail */
+    .sidebar { position: sticky; top: 0; height: 100vh; width: 268px; flex-shrink: 0; padding: 12px 0 12px 12px; transition: width .3s var(--ease); z-index: 20; }
+    .sidebar-inner { position: relative; height: 100%; }
+    .sidebar-card { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--r-2xl); box-shadow: var(--sh-card); }
+    .sidebar-toggle { position: absolute; top: 50%; right: -14px; transform: translateY(-50%); z-index: 5; width: 28px; height: 28px; border-radius: 50%;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); box-shadow: var(--sh-sm); display: grid; place-items: center; cursor: pointer;
+      transition: border-color .15s, color .15s; }
+    .sidebar-toggle:hover { border-color: var(--border-strong); color: var(--text); }
+    .sidebar-toggle svg.i { width: 15px; height: 15px; }
+    .repo-link .initial { display: none; }
+    .sidebar.collapsed { width: 76px; }
+    .sidebar.collapsed .brand { justify-content: center; padding: 16px 0; }
+    .sidebar.collapsed .brand-name, .sidebar.collapsed .nav-item > span:not(.alert-dot), .sidebar.collapsed .nav-label,
+    .sidebar.collapsed .repo-link .name, .sidebar.collapsed .repo-link .count-bubble, .sidebar.collapsed .account .who, .sidebar.collapsed .lbl { display: none; }
+    .sidebar.collapsed .alert-dot:not(.hidden) { display: block; position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--notify); border: 2px solid var(--surface); }
+    .sidebar.collapsed .nav-item .alert-dot { top: 6px; right: 16px; }
+    .sidebar.collapsed .repo-link .alert-dot { top: 2px; right: 9px; }
+    .sidebar.collapsed .sidebar-scroll { padding: 4px 8px 12px; gap: 12px; }
+    .sidebar.collapsed .nav-item { justify-content: center; position: relative; padding: 9px 0; }
+    .sidebar.collapsed .repo-link { justify-content: center; position: relative; padding: 4px 0; background: none; }
+    .sidebar.collapsed .repo-link .initial { display: grid; place-items: center; width: 34px; height: 34px; border-radius: var(--r); background: var(--fill);
+      font-size: 13px; font-weight: 600; color: var(--text); text-transform: uppercase; transition: background .15s; }
+    .sidebar.collapsed .repo-link:hover .initial { background: var(--fill-strong); }
+    .sidebar.collapsed .repo-link.active .initial { background: var(--fill-strong); color: var(--nav-active); box-shadow: inset 0 0 0 1.5px var(--nav-active); }
+    .sidebar.collapsed .subnav { margin: 4px 0 6px; padding: 4px 0; border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); align-items: center; }
+    .sidebar.collapsed .sub-item { width: 34px; justify-content: center; padding: 8px 0; }
+    .sidebar.collapsed .sub-item .lbl2, .sidebar.collapsed .sub-item .count-bubble { display: none; }
+    .sidebar.collapsed .sidebar-foot { flex-direction: column; padding: 10px 8px; }
+    .sidebar.collapsed #connectBtnTop { width: 32px; padding: 0; flex: none; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 16px 20px; cursor: pointer; }
+    .brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--primary); color: var(--primary-fg); box-shadow: var(--sh-xs); }
+    .brand-mark svg.i { width: 16px; height: 16px; stroke-width: 2.5; }
+    .brand-name { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+    .sidebar-scroll { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 20px; }
+    .nav { display: flex; flex-direction: column; gap: 2px; }
+    .nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-lg); background: none;
+      font: 500 13px var(--font); color: var(--muted); cursor: pointer; text-align: left; transition: background .15s, color .15s; }
+    .nav-item svg.i { width: 17px; height: 17px; }
+    .nav-item:hover { background: var(--fill); color: var(--text); }
+    .nav-item.active { background: var(--fill); color: var(--nav-active); font-weight: 600; }
+    .nav-item .count-pill, .repo-link .count-bubble { margin-left: auto; }
+    .alert-dot { display: none; }
+    .nav-label { padding: 0 10px 6px; }
+    .repo-link { display: flex; align-items: center; gap: 9px; padding: 7px 10px 7px 37px; border-radius: var(--r-md); cursor: pointer; color: var(--muted); transition: background .15s, color .15s; }
+    .repo-link:hover { background: var(--fill); color: var(--text); }
+    .repo-link.active { background: var(--fill); color: var(--nav-active); font-weight: 600; }
+    .repo-link .name { flex: 1; min-width: 0; font-size: 13px; }
+    .subnav { margin: 2px 0 8px 37px; padding-left: 8px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 1px; }
+    .sub-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-sm); background: none;
+      font: 500 12.5px var(--font); color: var(--muted); cursor: pointer; text-align: left; transition: background .15s, color .15s; }
+    .sub-item svg.i { width: 15px; height: 15px; }
+    .sub-item:hover { background: var(--fill); color: var(--text); }
+    .sub-item.active { background: var(--fill); color: var(--nav-active); font-weight: 600; }
+    .sub-item .count-bubble { margin-left: auto; }
+    .sidebar-foot { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; align-items: center; gap: 8px; }
+    .account { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+    .account img { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); }
+    .main { flex: 1; min-width: 0; }
+    .page { max-width: 960px; margin: 0 auto; padding: 28px 32px 72px; display: flex; flex-direction: column; gap: 20px; }
+    .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+    .page-header .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: relative; }
+    .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+    .repo-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .repo-title .btn-icon svg.i { width: 18px; height: 18px; }
+    .meta-row { display: inline-flex; align-items: center; flex-wrap: wrap; }
+    .meta-row > * { display: inline-flex; align-items: center; height: 18px; line-height: 18px; }
+    .meta-row > .sep { margin: 0 8px; }
+    .ref { display: inline-flex; align-items: center; gap: 4px; }
+    .ref .mono { font-size: 11.5px; letter-spacing: -.01em; }
+    .ref svg.i { width: 13px; height: 13px; color: var(--faint); }
+    .ref-link:hover { color: var(--text); text-decoration: underline; }
+    .sev-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
+
+    /* ───────────── Connect ───────────── */
+    .connect-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 16px; gap: 20px; }
+    .connect-card { width: 100%; max-width: 440px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-2xl); box-shadow: var(--sh-card); padding: 32px; }
+    .divider { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+
+    /* ───────────── Stats strip ───────────── */
+    .stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    .stat { padding: 16px 20px; border-left: 1px solid var(--border); min-width: 0; }
+    .stat:first-child { border-left: 0; }
+    .stat-value { margin-top: 4px; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+    .stat-value.danger { color: var(--danger); } .stat-value.warning { color: var(--warning); } .stat-value.success { color: var(--success); } .stat-value.info { color: var(--info); }
+
+    /* ───────────── List rows (overview) ───────────── */
+    .rows { display: flex; flex-direction: column; gap: 8px; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--r-xl); box-shadow: var(--sh-sm); cursor: pointer; transition: border-color .15s; }
+    .row:hover { border-color: var(--border-strong); }
+    .row .body { flex: 1; min-width: 0; }
+    .row .title { font-size: 14px; font-weight: 600; }
+    .row .title .owner { color: var(--muted); font-weight: 400; }
+    .row .meta { margin-top: 4px; font-size: 12px; color: var(--muted); }
+    .row .right { display: flex; align-items: center; gap: 6px; }
+    .row .chev { color: var(--faint); } .row:hover .chev { color: var(--muted); }
+
+    /* ───────────── Repo picker ───────────── */
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .toolbar .right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .repo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    .repo-card { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .repo-card .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .repo-card .desc { color: var(--muted); min-height: 36px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .repo-card .bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+    /* ───────────── Issues (collapsible) ───────────── */
+    .issues { display: flex; flex-direction: column; gap: 8px; }
+    .issue { overflow: hidden; box-shadow: var(--sh-sm); border-radius: var(--r-lg); }
+    .issue-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; border: 0; background: none; cursor: pointer; text-align: left; }
+    .issue-head:hover { background: var(--fill); }
+    .issue-head .body { flex: 1; min-width: 0; }
+    .issue-head .title { font-size: 13.5px; font-weight: 600; }
+    .issue-head .meta { margin-top: 3px; font-size: 12px; color: var(--muted); }
+    .issue-head .chev { color: var(--faint); transition: transform .2s var(--ease); }
+    .issue.open .issue-head .chev { transform: rotate(90deg); }
+    .issue-body { display: none; padding: 4px 16px 16px 62px; flex-direction: column; gap: 12px; }
+    .issue.open .issue-body { display: flex; }
+    .issue-reason { color: var(--muted); line-height: 1.55; }
+    .meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 14px; border-radius: var(--r-md); background: var(--fill); margin: 0; }
+    .meta-grid dt { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+    .meta-grid dd { margin: 0; font-family: var(--mono); font-size: 12px; font-weight: 500; }
+    .code-panel { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--fill); overflow: hidden; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+    .code-panel .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .match-row { display: flex; gap: 12px; padding: 5px 12px; }
+    .match-row .loc { color: var(--info); flex-shrink: 0; }
+    .match-row .snip { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .diff { overflow-x: auto; padding: 4px 0; border-top: 1px solid var(--border); }
+    .diff div { padding: 1px 12px; white-space: pre; color: var(--muted); }
+    .diff .diff-del { background: var(--danger-soft); color: var(--danger); }
+    .diff .diff-add { background: var(--success-soft); color: var(--success); }
+    .issue-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .issue-foot .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* ───────────── Stack & settings ───────────── */
+    .stack { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface); font-family: var(--mono); font-size: 12px; color: var(--text); transition: border-color .15s, background .15s; }
+    a.chip:hover { border-color: var(--border-strong); background: var(--fill); }
+    .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .setting-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .kv { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; font-size: 12.5px; }
+    .kv dt { color: var(--muted); } .kv dd { margin: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+    .trace { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+    .trace li { display: flex; gap: 8px; font-size: 12.5px; line-height: 17px; color: var(--muted); }
+    .trace li svg.i { width: 14px; height: 14px; color: var(--success); margin-top: 1px; }
+
+    /* ───────────── Job history ───────────── */
+    .jobs { position: relative; display: flex; flex-direction: column; }
+    .job { display: flex; gap: 14px; padding: 14px 18px; border-top: 1px solid var(--border); }
+    .job:first-child { border-top: 0; }
+    .job-icon { flex-shrink: 0; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--muted); }
+    .job-icon svg.i { width: 15px; height: 15px; }
+    .job-icon.ok { background: var(--success-soft); color: var(--success); }
+    .job-icon.warn { background: var(--danger-soft); color: var(--danger); }
+    .job-icon.fail { background: var(--danger-soft); color: var(--danger); }
+    .job .body { flex: 1; min-width: 0; }
+    .job .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .job .what { font-weight: 600; font-size: 13.5px; }
+    .job .when { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+    .job .summary { margin-top: 3px; color: var(--muted); }
+    .job .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .job details { margin-top: 8px; font-size: 12.5px; }
+    .job summary { cursor: pointer; color: var(--muted); width: fit-content; }
+    .job summary:hover { color: var(--text); }
+    .job ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+    .job ul.new li::marker { color: var(--danger); } .job ul.fixed li::marker { color: var(--success); }
+
+    /* ───────────── Menu, loading, empty, dialog, toast ───────────── */
+    .menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 220px; padding: 6px; background: var(--surface-elev);
+      border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--sh-drop); animation: zoom .15s var(--ease); transform-origin: top right; }
+    .menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--r-sm); background: none;
+      font: 13px var(--font); color: var(--text); cursor: pointer; text-align: left; }
+    .menu-item:hover { background: var(--fill); }
+    .menu-item svg.i { color: var(--muted); }
+    .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex-shrink: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .skeleton { background: var(--fill); border-radius: var(--r); animation: pulse 1.6s cubic-bezier(.4, 0, .6, 1) infinite; }
+    @keyframes pulse { 50% { opacity: .5; } }
+    .empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 48px 24px; }
+    .empty-icon { width: 44px; height: 44px; margin-bottom: 12px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; color: var(--muted); }
+    .empty-icon svg.i { width: 20px; height: 20px; }
+    .empty-title { font-size: 14px; font-weight: 600; }
+    .empty-desc { margin-top: 4px; max-width: 360px; color: var(--muted); }
+    .dashed { border: 1px dashed var(--border-strong); border-radius: var(--r-lg); background: var(--fill); }
+    .overlay { position: fixed; inset: 0; z-index: 50; background: rgb(0 0 0 / .4); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; padding: 16px; animation: fade .18s ease-out; }
+    .dialog { width: 100%; max-width: 760px; max-height: 84vh; display: flex; flex-direction: column; background: var(--surface-elev); border: 1px solid var(--border);
+      border-radius: var(--r-xl); box-shadow: var(--sh-pop); animation: zoom .2s var(--ease); }
+    .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .dialog-body { margin: 0; padding: 20px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 19px; white-space: pre-wrap; color: var(--text); }
+    .close-disc { width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--fill); color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+    .close-disc:hover { background: var(--fill-strong); color: var(--text); }
+    .close-disc svg.i { width: 15px; height: 15px; stroke-width: 2.5; }
+    .toast { position: fixed; top: 20px; right: 20px; z-index: 60; max-width: 380px; display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+      background: var(--surface-elev); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--sh-drop); font-size: 13px; animation: slide .25s var(--ease); }
+    .toast svg.i { color: var(--success); } .toast.error svg.i { color: var(--danger); }
+    @keyframes fade { from { opacity: 0; } }
+    @keyframes zoom { from { opacity: 0; transform: scale(.96); } }
+    @keyframes slide { from { opacity: 0; transform: translateY(-8px); } }
+
+    /* ───────────── Product tour (as in Cadence / sales-marketing-rooms) ───────────── */
+    .tour-root { position: fixed; inset: 0; z-index: 70; }
+    .tour-root.centered { background: rgb(0 0 0 / .5); animation: fade .18s ease-out; }
+    .tour-spot { position: fixed; border-radius: var(--r-lg); box-shadow: 0 0 0 9999px rgb(0 0 0 / .5); pointer-events: none;
+      transition: top .25s var(--ease), left .25s var(--ease), width .25s var(--ease), height .25s var(--ease); }
+    .tour-card { position: fixed; width: 320px; max-width: calc(100vw - 24px); padding: 16px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--r-xl); box-shadow: var(--sh-pop); animation: zoom .15s var(--ease); }
+    .tour-body { margin-top: 6px; color: var(--muted); line-height: 1.55; }
+    .tour-foot { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .tour-skip { border: 0; background: none; padding: 0; font: 12px var(--font); color: var(--muted); cursor: pointer; }
+    .tour-skip:hover { color: var(--text); }
+
+    /* ───────────── Responsive ───────────── */
+    @media (max-width: 900px) {
+      .app { flex-direction: column; }
+      .sidebar, .sidebar.collapsed { position: static; width: 100%; height: auto; padding: 12px 12px 0; }
+      .sidebar-card { height: auto; }
+      .sidebar-toggle { display: none; }
+      .sidebar-scroll { max-height: 220px; }
+      .page { padding: 20px 16px 56px; }
+      .stats { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .header-right { align-items: flex-start; }
+      .stat:nth-child(3) { border-left: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--border); }
+      .settings-grid, .meta-grid { grid-template-columns: 1fr; }
+      .issue-body { padding-left: 16px; }
+    }
   </style>
 </head>
-<body class="min-h-screen antialiased">
+<body>
 
-  <!-- TOP NAV -->
-  <header class="sticky top-0 z-30 border-b border-zinc-800/80 bg-zinc-950/90 backdrop-blur">
-    <div class="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-2.5 cursor-pointer" onclick="showView('picker')">
-        <div class="w-7 h-7 rounded-md bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 font-bold text-sm">B</div>
-        <span class="font-semibold tracking-tight text-white">Breakline</span>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400 mono">Workers AI · gpt-oss-120b</span>
-      </div>
-
-      <div class="flex items-center gap-3">
-        <div id="userBadge" class="hidden items-center gap-2 text-xs text-zinc-300 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-full">
-          <img id="userAvatar" class="w-4 h-4 rounded-full" alt="" />
-          <span id="userLogin" class="mono"></span>
-          <button onclick="disconnectPat()" class="text-zinc-500 hover:text-red-400 ml-1" title="Disconnect PAT">×</button>
-        </div>
-        <button id="connectBtnTop" onclick="showView('connect')" class="text-xs px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200">
-          Connect PAT
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <!-- VIEW 1: MINIMAL PAT CONNECT -->
-  <main id="viewConnect" class="max-w-lg mx-auto px-4 pt-20 pb-16">
-    <div class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-7 shadow-2xl">
-      <div class="inline-flex items-center gap-2 text-xs text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-2.5 py-1 rounded-full mb-4">
-        <span>Cloudflare Workers · OSV.dev · Crustdata</span>
-      </div>
-      <h1 class="text-2xl font-semibold tracking-tight text-white">Connect your GitHub</h1>
-      <p class="text-sm text-zinc-400 mt-1.5 leading-relaxed">
-        Enter a GitHub Personal Access Token (<span class="mono text-zinc-300">repo</span> scope) to connect your repositories, auto-detect CVEs, breaking APIs &amp; deprecated AI models, and raise Fix PRs automatically.
+  <!-- ═════════════ CONNECT ═════════════ -->
+  <div id="viewConnect" class="connect-wrap hidden">
+    <div class="connect-card">
+      <div class="brand-mark" style="width:40px;height:40px;border-radius:12px;margin-bottom:20px"><i data-icon="shield"></i></div>
+      <h1 class="t-display">Connect your GitHub</h1>
+      <p class="muted t-body" style="margin-top:8px">
+        Connect your repositories and Breakline auto-detects CVEs, breaking API changes and deprecated AI models, then raises fix PRs for you.
       </p>
-
-      <div class="mt-6 space-y-3">
-        <label class="block text-xs font-medium text-zinc-400">GitHub Personal Access Token (PAT)</label>
-        <input id="patInput" type="password" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx"
-          class="w-full px-3.5 py-2.5 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none text-sm mono text-white placeholder-zinc-600" />
-        <p class="text-[11px] text-zinc-500">
-          Stored only in your browser session and sent over HTTPS via <span class="mono">X-GitHub-Token</span>. Never logged.
-        </p>
-        <div id="connectError" class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-md px-3 py-2"></div>
-
-        <button onclick="connectWithPat()" id="btnVerifyPat"
-          class="w-full py-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white font-medium text-sm transition">
-          Connect GitHub & Load Repos
-        </button>
-
-        <div class="relative py-2 flex items-center">
-          <div class="flex-grow border-t border-zinc-800"></div>
-          <span class="mx-3 text-[11px] text-zinc-500 uppercase">or</span>
-          <div class="flex-grow border-t border-zinc-800"></div>
+      <div style="margin-top:24px;display:flex;flex-direction:column;gap:12px">
+        <div>
+          <label class="label" for="patInput">Personal access token</label>
+          <input id="patInput" class="input mono" type="password" placeholder="ghp_xxxxxxxxxxxxxxxxxxxx" autocomplete="off"
+            onkeydown="if(event.key==='Enter') connectWithPat()" />
+          <p class="t-meta" style="margin-top:6px">Needs <span class="mono">repo</span> scope. Kept in this browser session only.</p>
         </div>
-
-        <button onclick="continuePublicOnly()"
-          class="w-full py-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 text-sm transition">
-          Scan Any Public Repo Without PAT →
-        </button>
+        <div id="connectError" class="callout callout-danger hidden" style="font-size:12.5px;padding:8px 12px"></div>
+        <button id="btnVerifyPat" onclick="connectWithPat()" class="btn btn-primary btn-lg btn-block"><i data-icon="github"></i> Connect GitHub</button>
+        <div class="divider">or</div>
+        <button onclick="continuePublicOnly()" class="btn btn-secondary btn-block">Scan a public repo without a token <i data-icon="arrow-right"></i></button>
       </div>
     </div>
-  </main>
+  </div>
 
-  <!-- VIEW 2: REPO PICKER -->
-  <main id="viewPicker" class="hidden max-w-5xl mx-auto px-4 py-10">
-    <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
-      <div>
-        <h2 class="text-xl font-semibold text-white">Select a repository to guard</h2>
-        <p class="text-sm text-zinc-400 mt-1">First scan auto-detects the tech-stack and dependencies, and subsequent scans run incrementally in seconds.</p>
+  <!-- ═════════════ APP SHELL ═════════════ -->
+  <div id="appShell" class="app hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-inner">
+      <div class="sidebar-card">
+      <div class="brand" onclick="showView('overview')">
+        <span class="brand-mark"><i data-icon="shield"></i></span>
+        <span class="brand-name">Breakline</span>
       </div>
-      <div class="flex items-center gap-2">
-        <input id="manualRepoInput" type="text" placeholder="owner/repo or GitHub URL"
-          class="w-64 px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 focus:border-indigo-500 focus:outline-none text-sm mono text-white placeholder-zinc-500" />
-        <button onclick="scanRepo(document.getElementById('manualRepoInput').value)"
-          class="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium whitespace-nowrap">
-          Scan Repo
-        </button>
-      </div>
-    </div>
 
-    <!-- Search Filter + Multi-Select Action Bar -->
-    <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <input id="repoSearch" oninput="renderRepoGrid()" type="text" placeholder="Filter your repositories..."
-        class="w-full max-w-sm px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 focus:border-zinc-600 focus:outline-none text-sm text-white placeholder-zinc-500" />
-      <div class="flex items-center gap-2 flex-wrap">
-        <select id="pickerCronSelect" class="text-xs px-2.5 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-200 mono">
-          <option value="1">Cron: Every 1h</option>
-          <option value="6" selected>Cron: Every 6h</option>
-          <option value="24">Cron: Daily (24h)</option>
-          <option value="168">Cron: Weekly (7d)</option>
-          <option value="0">Cron: Manual Only</option>
-        </select>
-        <button id="btnMonitorSelected" onclick="monitorSelectedRepos()" disabled
-          class="text-xs px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium">
-          Monitor & Scan Selected (0)
-        </button>
-        <button onclick="loadRepos()" class="text-xs text-zinc-400 hover:text-white px-2">↻</button>
-      </div>
-    </div>
-
-    <div id="repoGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
-  </main>
-
-  <!-- VIEW 3: DASHBOARD -->
-  <div id="viewDashboard" class="hidden max-w-7xl mx-auto px-4 py-6">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-
-      <!-- LEFT SIDEBAR -->
-      <aside class="lg:col-span-3 space-y-4">
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-          <div class="flex items-center justify-between mb-3">
-            <span class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Monitored Repos</span>
-            <button onclick="showView('picker')" class="text-xs text-indigo-400 hover:text-indigo-300">+ Pick</button>
-          </div>
-          <div id="sidebarRepos" class="space-y-1.5 text-sm"></div>
+      <div class="sidebar-scroll">
+        <nav class="nav">
+          <button class="nav-item" data-nav="overview" data-tour="nav-overview" onclick="showView('overview')" title="Overview"><i data-icon="dashboard"></i><span>Overview</span><span id="navAttention" class="count-pill hidden"></span><span id="navAttentionDot" class="alert-dot hidden"></span></button>
+        </nav>
+        <div>
+          <div class="nav-label t-overline">Repositories</div>
+          <div id="sidebarRepos" class="nav" data-tour="repo-list"></div>
         </div>
+      </div>
 
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
-          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Auto-Email Reports & Cron</div>
-          <div id="autoEmailStatus" class="space-y-1 text-[11px] mono text-zinc-400"></div>
-          <div class="pt-2 border-t border-zinc-800/80 space-y-2">
-            <label class="block text-[11px] text-zinc-400">Auto-Scan Schedule (Cron)</label>
-            <select id="dashCronSelect" onchange="updateActiveCron(this.value)"
-              class="w-full px-2.5 py-1.5 rounded-md bg-zinc-950 border border-zinc-800 text-xs mono text-emerald-300 focus:border-indigo-500 focus:outline-none">
-              <option value="0">Off (Manual Only)</option>
-              <option value="1">Every 1 hour</option>
-              <option value="6">Every 6 hours</option>
-              <option value="24">Daily (24 hours)</option>
-              <option value="168">Weekly (7 days)</option>
-            </select>
-            <label class="flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer pt-1">
-              <input id="dashAutoPrToggle" type="checkbox" checked onchange="updateAutoPrToggle(this.checked)"
-                class="w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer" />
-              <span>Auto-raise Fix PRs on Cron</span>
-            </label>
-            <button id="btnRunCronNow" onclick="runCronAutopilotNow()"
-              class="w-full py-1.5 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/30 text-xs text-indigo-200 font-medium">
-              ▶ Run Cron Autopilot Now
-            </button>
+      <div class="sidebar-foot">
+        <div id="userBadge" class="account hidden">
+          <img id="userAvatar" alt="" />
+          <div class="who" style="min-width:0">
+            <div id="userLogin" class="truncate" style="font-weight:600"></div>
+            <div class="t-meta">GitHub</div>
           </div>
         </div>
+        <button id="connectBtnTop" onclick="showView('connect')" class="btn btn-secondary btn-sm" style="flex:1"><i data-icon="github"></i><span class="lbl">Connect</span></button>
+        <button class="btn btn-ghost btn-icon btn-sm" id="btnTour" data-tour="take-tour" onclick="startTour()" title="Take the tour" aria-label="Take the tour"><i data-icon="help"></i></button>
+        <button class="btn btn-ghost btn-icon btn-sm" id="themeToggle" onclick="toggleTheme()" title="Toggle dark mode"></button>
+        <button class="btn btn-ghost btn-icon btn-sm hidden" id="btnDisconnect" onclick="disconnectPat()" title="Disconnect GitHub"><i data-icon="log-out"></i></button>
+      </div>
+      </div>
+      <button class="sidebar-toggle" id="sidebarToggle" data-tour="collapse" onclick="toggleSidebar()" aria-label="Collapse sidebar"></button>
+      </div>
+    </aside>
 
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-2">
-          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Scan Trace</div>
-          <ul id="scanStepsList" class="space-y-1.5 text-[11px] text-zinc-400 mono"></ul>
-        </div>
-      </aside>
+    <div class="main">
 
-      <!-- MAIN PANEL -->
-      <section class="lg:col-span-9 space-y-5">
-
-        <!-- Loading Banner -->
-        <div id="scanLoading" class="hidden rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-5">
-          <div class="flex items-center gap-3">
-            <div class="w-4 h-4 border-2 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
-            <div>
-              <div id="loadingTitle" class="text-sm font-medium text-indigo-200">Scanning repository...</div>
-              <div id="loadingSub" class="text-xs text-indigo-300/80 mt-0.5 mono">Checking BREAKLINE.md → OSV.dev CVEs → Crustdata Changelogs → Workers AI</div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Repo Header + BREAKLINE.md Banner -->
-        <div id="dashHeader" class="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <!-- ═════════════ OVERVIEW ═════════════ -->
+      <main id="viewOverview" class="page hidden">
+        <header class="page-header">
           <div>
-            <div class="flex items-center gap-2.5 flex-wrap">
-              <h2 id="activeRepoTitle" class="text-lg font-semibold text-white mono"></h2>
-              <span id="scanModeBadge" class="text-[11px] px-2 py-0.5 rounded-full mono"></span>
+            <h1 class="t-page">Overview</h1>
+            <p id="overviewSub" class="muted" style="margin-top:4px"></p>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary btn-sm" data-tour="add-repo" onclick="showView('picker')"><i data-icon="plus"></i> Add repository</button>
+          </div>
+        </header>
+        <div id="overviewStats" class="card stats"></div>
+        <section>
+          <div class="section-title"><h2 class="t-heading">Repositories</h2><span id="overviewCount" class="count-pill">0</span></div>
+          <div id="overviewList" class="rows"></div>
+        </section>
+      </main>
+
+      <!-- ═════════════ ADD REPOSITORY ═════════════ -->
+      <main id="viewPicker" class="page hidden">
+        <header class="page-header">
+          <div>
+            <h1 class="t-page">Add repository</h1>
+            <p class="muted" style="margin-top:4px">The first scan detects the stack and dependencies; later runs only check what changed.</p>
+          </div>
+        </header>
+
+        <div class="card card-pad" style="display:flex;flex-direction:column;gap:12px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div class="search" style="flex:1;min-width:240px">
+              <i data-icon="github"></i>
+              <input id="manualRepoInput" class="mono" style="font-size:12.5px" placeholder="owner/repo or GitHub URL" onkeydown="if(event.key==='Enter') scanRepo(this.value)" />
             </div>
-            <p id="scanMetaLine" class="text-xs text-zinc-400 mt-1 mono"></p>
-          </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <button onclick="openManifestModal()" class="text-xs px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200">
-              Agent Memory
-            </button>
-            <button onclick="rescanActive()" class="text-xs px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-white">
-              ↻ Re-scan
-            </button>
+            <button class="btn btn-primary" onclick="scanRepo(document.getElementById('manualRepoInput').value)"><i data-icon="scan"></i> Scan</button>
           </div>
         </div>
 
-        <!-- 2 KPI CARDS -->
-        <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Issues</div>
-            <div id="kpiCritical" class="text-xl font-semibold text-red-400 mt-1 mono">-</div>
+        <section id="yourRepos">
+          <div class="toolbar" style="margin-bottom:12px">
+            <div class="search" style="width:100%;max-width:300px">
+              <i data-icon="search"></i>
+              <input id="repoSearch" oninput="renderRepoGrid()" placeholder="Filter your repositories…" />
+            </div>
+            <div class="right">
+              <select id="pickerCronSelect" class="select select-auto" title="Auto-scan schedule">
+                <option value="1">Every hour</option>
+                <option value="6" selected>Every 6 hours</option>
+                <option value="24">Daily</option>
+                <option value="168">Weekly</option>
+                <option value="0">Manual only</option>
+              </select>
+              <button id="btnMonitorSelected" onclick="monitorSelectedRepos()" disabled class="btn btn-primary">Monitor selected (0)</button>
+            </div>
           </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Fix PRs Raised</div>
-            <div id="kpiPrs" class="text-xl font-semibold text-white mt-1 mono">-</div>
+          <div id="repoGrid" class="repo-grid"></div>
+        </section>
+      </main>
+
+      <!-- ═════════════ REPO ═════════════ -->
+      <main id="viewDashboard" class="page hidden">
+        <header class="page-header" style="align-items:flex-start">
+          <div style="min-width:0;flex:1 1 360px">
+            <div class="repo-title">
+              <h1 id="activeRepoTitle" class="t-page truncate"></h1>
+              <a id="repoGithubLink" class="btn btn-ghost btn-icon btn-sm" href="#" target="_blank" rel="noopener" title="Open on GitHub" aria-label="Open on GitHub"><i data-icon="github"></i></a>
+            </div>
+            <div class="sev-line">
+              <span id="scanMetaLine" class="t-meta meta-row"></span>
+            </div>
+          </div>
+          <div class="header-right">
+            <div class="actions">
+              <button id="btnRescan" data-tour="run-now" onclick="rescanActive()" class="btn btn-primary btn-sm" title="Check what changed since the last run"><i data-icon="play"></i> Run now</button>
+              <button class="btn btn-secondary btn-icon btn-sm" id="btnMore" onclick="toggleMenu()" title="More actions"><i data-icon="more"></i></button>
+              <div id="moreMenu" class="menu hidden"></div>
+            </div>
+            <div id="scanTime" class="t-meta"></div>
+          </div>
+        </header>
+
+        <div id="scanLoading" class="callout callout-info hidden">
+          <span class="spinner"></span>
+          <div>
+            <div id="loadingTitle" style="font-weight:600">Scanning repository…</div>
+            <div id="loadingSub" style="font-size:12px;opacity:.85;margin-top:2px">Checking CVEs, vendor changelogs and AI models</div>
           </div>
         </div>
 
-        <!-- DETECTED STACK PILLS -->
-        <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400 mb-2.5">Detected Stack & Official Sources</div>
-          <div id="stackPills" class="flex flex-wrap gap-2"></div>
-        </div>
+        <div class="section-title" style="margin:4px 0 -8px"><h2 id="panelTitle" class="t-heading">Issues</h2><span id="panelCount" class="count-pill hidden"></span></div>
 
-        <!-- FILTER TABS -->
-        <div class="flex items-center gap-2 border-b border-zinc-800 pb-2.5 overflow-x-auto">
-          <button onclick="setFilter('all')" data-tab="all" class="tab-btn text-xs px-3 py-1.5 rounded-md bg-zinc-800 text-white font-medium">All</button>
-          <button onclick="setFilter('security_cve')" data-tab="security_cve" class="tab-btn text-xs px-3 py-1.5 rounded-md text-zinc-400 hover:text-white">Security / CVEs</button>
-          <button onclick="setFilter('model_deprecation')" data-tab="model_deprecation" class="tab-btn text-xs px-3 py-1.5 rounded-md text-zinc-400 hover:text-white">AI Models</button>
-          <button onclick="setFilter('api_breaking')" data-tab="api_breaking" class="tab-btn text-xs px-3 py-1.5 rounded-md text-zinc-400 hover:text-white">API Changes</button>
-          <button onclick="setFilter('stale_doc')" data-tab="stale_doc" class="tab-btn text-xs px-3 py-1.5 rounded-md text-zinc-400 hover:text-white">Stale Docs</button>
-        </div>
+        <!-- Issues -->
+        <section id="panelIssues" style="display:flex;flex-direction:column;gap:12px">
+          <div id="issueFilters" class="filters"></div>
+          <div id="findingsList" class="issues"></div>
+        </section>
 
-        <!-- FINDINGS LIST -->
-        <div id="findingsList" class="space-y-3"></div>
-      </section>
+        <!-- Stack -->
+        <section id="panelStack" class="hidden" style="display:flex;flex-direction:column;gap:20px"></section>
+
+        <!-- Job history -->
+        <section id="panelHistory" class="hidden"></section>
+
+        <!-- Settings -->
+        <section id="panelSettings" class="settings-grid hidden">
+          <div class="card setting-card">
+            <div><h3 class="t-heading">Automation</h3><p class="t-meta" style="margin-top:2px">How often Breakline re-checks this repo.</p></div>
+            <div>
+              <label class="label" for="dashCronSelect">Auto-scan</label>
+              <select id="dashCronSelect" onchange="updateActiveCron(this.value)" class="select">
+                <option value="0">Off (manual only)</option>
+                <option value="1">Every hour</option>
+                <option value="6">Every 6 hours</option>
+                <option value="24">Daily</option>
+                <option value="168">Weekly</option>
+              </select>
+            </div>
+            <label class="check"><input id="dashAutoPrToggle" type="checkbox" checked onchange="updateAutoPrToggle(this.checked)" /><span>Raise fix PRs automatically</span></label>
+            <button id="btnRunCronNow" onclick="runCronAutopilotNow()" class="btn btn-secondary btn-sm"><i data-icon="play"></i> Run autopilot now</button>
+          </div>
+
+          <div class="card setting-card">
+            <div><h3 class="t-heading">Email alerts</h3><p class="t-meta" style="margin-top:2px">Every scan emails separate Security, API and AI-model reports, with PR links.</p></div>
+            <div style="display:flex;gap:8px">
+              <input id="alertEmailInput" type="email" class="input" placeholder="you@company.com" onkeydown="if(event.key==='Enter') saveAlertEmail()" />
+              <button onclick="saveAlertEmail()" class="btn btn-secondary btn-sm" style="height:36px">Save</button>
+            </div>
+            <ul id="autoEmailStatus" class="trace"></ul>
+          </div>
+
+          <div class="card setting-card" style="grid-column:1/-1">
+            <div><h3 class="t-heading">Last scan</h3></div>
+            <dl id="scanDetails" class="kv" style="margin:0"></dl>
+            <ul id="scanStepsList" class="trace"></ul>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
 
-  <!-- MODAL (BREAKLINE.md / Email Preview) -->
-  <div id="modalOverlay" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) closeModal()">
-    <div class="w-full max-w-3xl max-h-[82vh] flex flex-col rounded-xl border border-zinc-700 bg-zinc-950 shadow-2xl">
-      <div class="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between">
-        <h3 id="modalTitle" class="text-sm font-semibold text-white mono">BREAKLINE.md</h3>
-        <button onclick="closeModal()" class="text-zinc-400 hover:text-white text-lg leading-none">×</button>
+  <!-- ═════════════ DIALOG ═════════════ -->
+  <div id="modalOverlay" class="overlay hidden" onclick="if(event.target===this) closeModal()">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="dialog-head">
+        <h3 id="modalTitle" class="t-title">BREAKLINE.md</h3>
+        <button class="close-disc" onclick="closeModal()" aria-label="Close"><i data-icon="x"></i></button>
       </div>
-      <pre id="modalBody" class="p-5 text-xs mono text-zinc-300 overflow-auto whitespace-pre-wrap leading-relaxed"></pre>
+      <pre id="modalBody" class="dialog-body"></pre>
     </div>
   </div>
 
-  <!-- TOAST -->
-  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-lg bg-zinc-900 border border-zinc-700 text-xs text-white shadow-xl"></div>
+  <!-- ═════════════ TOUR ═════════════ -->
+  <div id="tourRoot" class="tour-root hidden">
+    <div id="tourSpot" class="tour-spot hidden"></div>
+    <div id="tourCard" class="tour-card hidden" role="dialog" aria-modal="true" aria-labelledby="tourTitle"></div>
+  </div>
+
+  <!-- ═════════════ TOAST ═════════════ -->
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script>
+    /* ───────────── Icons (Lucide, inlined) ───────────── */
+    const ICONS = {
+      shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+      github: '<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>',
+      dashboard: '<rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      "check-circle": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+      alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      scan: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/>',
+      refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+      mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      pr: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/>',
+      file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+      sparkles: '<path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z"/>',
+      "log-out": '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>',
+      "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+      "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+      "chevron-left": '<path d="m15 18-6-6 6-6"/>',
+      more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+      trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+      moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+      calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/>',
+      history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+      layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+      settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+      branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+      commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
+      help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+      inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    };
+    function icon(name) {
+      return `<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+    }
+    function hydrateIcons(root = document) {
+      root.querySelectorAll("i[data-icon]").forEach((el) => { el.outerHTML = icon(el.dataset.icon); });
+    }
+
+    /* ───────────── State & helpers ───────────── */
     const state = {
       pat: sessionStorage.getItem("breakline_pat") || "",
       user: null,
@@ -251,43 +684,117 @@
       connected: [],
       report: null,
       filter: "all",
+      view: "overview",
+      repoTab: "issues",
+      open: new Set(),
+      jobs: [],
     };
+
+    const CATEGORY_LABEL = { security_cve: "Security", model_deprecation: "AI model", api_breaking: "API change", stale_doc: "Stale doc" };
+    const FILTERS = [["all", "All"], ["security_cve", "Security"], ["model_deprecation", "AI models"], ["api_breaking", "API changes"], ["stale_doc", "Docs"]];
+    const SEVERITY_BADGE = { P0: "badge-danger", P1: "badge-warning", P2: "badge-info", SKIP: "" };
+    const STATUS_DOT = { critical: "dot-danger", warning: "dot-warning", healthy: "dot-success" };
+    const SCHEDULE_LABEL = { 0: "Manual", 1: "Hourly", 6: "Every 6h", 24: "Daily", 168: "Weekly" };
 
     function authHeaders() {
       const h = { "Content-Type": "application/json" };
       if (state.pat) h["X-GitHub-Token"] = state.pat;
       return h;
     }
-
-    function showToast(msg) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.classList.remove("hidden");
-      setTimeout(() => el.classList.add("hidden"), 3500);
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
+    }
+    function timeAgo(iso) {
+      if (!iso) return "never";
+      const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+      if (s < 60) return "just now";
+      if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+      if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+      return `${Math.floor(s / 86400)}d ago`;
+    }
+    function splitRepo(full) {
+      const [owner, ...rest] = String(full).split("/");
+      return rest.length ? { owner, name: rest.join("/") } : { owner: "", name: owner };
+    }
+    function stat(label, value, cls = "") {
+      return `<div class="stat"><div class="t-overline">${label}</div><div class="stat-value ${cls}">${value}</div></div>`;
     }
 
+    let toastTimer;
+    function showToast(msg, isError) {
+      const el = document.getElementById("toast");
+      const error = isError ?? /^(error|pr error)/i.test(msg);
+      el.className = "toast" + (error ? " error" : "");
+      el.innerHTML = icon(error ? "alert" : "check-circle") + `<span>${esc(msg)}</span>`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add("hidden"), 3800);
+    }
+
+    /* ───────────── Theme ───────────── */
+    function renderThemeToggle() {
+      const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      const b = document.getElementById("themeToggle");
+      b.innerHTML = icon(dark ? "sun" : "moon");
+      b.title = dark ? "Light mode" : "Dark mode";
+    }
+    function toggleTheme() {
+      setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+    }
+    function setTheme(next) {
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("breakline_theme", next);
+      renderThemeToggle();
+    }
+
+    /* ───────────── Sidebar collapse ───────────── */
+    function applySidebar(collapsed) {
+      const desktop = window.matchMedia("(min-width: 901px)").matches;
+      document.getElementById("sidebar").classList.toggle("collapsed", collapsed && desktop);
+      const t = document.getElementById("sidebarToggle");
+      t.innerHTML = icon(collapsed ? "chevron-right" : "chevron-left");
+      t.setAttribute("aria-label", collapsed ? "Expand sidebar" : "Collapse sidebar");
+      t.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+      t.setAttribute("aria-expanded", String(!collapsed));
+    }
+    function toggleSidebar() {
+      const next = localStorage.getItem("breakline_sidebar") !== "collapsed";
+      localStorage.setItem("breakline_sidebar", next ? "collapsed" : "expanded");
+      applySidebar(next);
+    }
+    window.addEventListener("resize", () => applySidebar(localStorage.getItem("breakline_sidebar") === "collapsed"));
+
+    /* ───────────── Views ───────────── */
     function showView(view) {
+      if (view === "dashboard" && !state.report && document.getElementById("scanLoading").classList.contains("hidden")) view = "overview";
+      state.view = view;
       document.getElementById("viewConnect").classList.toggle("hidden", view !== "connect");
+      document.getElementById("appShell").classList.toggle("hidden", view === "connect");
+      document.getElementById("viewOverview").classList.toggle("hidden", view !== "overview");
       document.getElementById("viewPicker").classList.toggle("hidden", view !== "picker");
       document.getElementById("viewDashboard").classList.toggle("hidden", view !== "dashboard");
+      document.querySelectorAll(".nav-item[data-nav]").forEach((b) => b.classList.toggle("active", b.dataset.nav === view));
+      toggleMenu(false);
+      renderSidebar();
+      if (view === "overview") renderOverview();
+      if (view === "connect") setTimeout(() => document.getElementById("patInput").focus(), 50);
+      window.scrollTo(0, 0);
+    }
+    function landingView() {
+      return state.connected.length ? "overview" : "picker";
     }
 
-    function esc(s) {
-      return String(s || "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-    }
-
+    /* ───────────── Auth ───────────── */
     async function init() {
-      if (state.pat) {
-        await verifyAndLoad(state.pat, true);
-        return;
-      }
-      // Check if server already has GITHUB_TOKEN configured
+      hydrateIcons();
+      applySidebar(localStorage.getItem("breakline_sidebar") === "collapsed");
+      renderThemeToggle();
+      const savedEmail = localStorage.getItem("breakline_email");
+      if (savedEmail) document.getElementById("alertEmailInput").value = savedEmail;
+
+      if (state.pat) { await verifyAndLoad(state.pat, true); return; }
       try {
         const st = await fetch("/api/auth/status").then((r) => r.json());
-        if (st.hasServerToken) {
-          await verifyAndLoad("", true);
-          return;
-        }
+        if (st.hasServerToken) { await verifyAndLoad("", true); return; }
       } catch {}
       showView("connect");
     }
@@ -295,7 +802,11 @@
     async function connectWithPat() {
       const pat = document.getElementById("patInput").value.trim();
       if (!pat) return;
-      await verifyAndLoad(pat, false);
+      const btn = document.getElementById("btnVerifyPat");
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> Verifying…`;
+      try { await verifyAndLoad(pat, false); }
+      finally { btn.disabled = false; btn.innerHTML = icon("github") + " Connect GitHub"; }
     }
 
     async function verifyAndLoad(pat, silent) {
@@ -304,37 +815,35 @@
       state.pat = pat;
       if (pat) sessionStorage.setItem("breakline_pat", pat);
 
-      const res = await fetch("/api/auth/verify", { method: "POST", headers: authHeaders() });
-      const data = await res.json();
+      let data = {};
+      try {
+        const res = await fetch("/api/auth/verify", { method: "POST", headers: authHeaders() });
+        data = await res.json();
+      } catch { data = { ok: false, error: "Could not reach Breakline" }; }
       if (!data.ok) {
         state.pat = "";
         sessionStorage.removeItem("breakline_pat");
-        if (!silent) {
-          errEl.textContent = data.error || "Invalid GitHub PAT";
-          errEl.classList.remove("hidden");
-        }
+        if (!silent) { errEl.textContent = data.error || "Invalid GitHub token"; errEl.classList.remove("hidden"); }
         showView("connect");
         return;
       }
 
       state.user = data.user;
       document.getElementById("userAvatar").src = data.user.avatar_url;
-      document.getElementById("userLogin").textContent = "@" + data.user.login;
+      document.getElementById("userLogin").textContent = data.user.login;
       document.getElementById("userBadge").classList.remove("hidden");
-      document.getElementById("userBadge").classList.add("flex");
+      document.getElementById("btnDisconnect").classList.remove("hidden");
       document.getElementById("connectBtnTop").classList.add("hidden");
 
       await loadRepos();
-      if (state.connected.length > 0) {
-        await loadOrScanRepo(state.connected[0].repo);
-      } else {
-        showView("picker");
-      }
+      showView(landingView());
+      maybeStartTour();
     }
 
-    function continuePublicOnly() {
-      loadRepos();
-      showView("picker");
+    async function continuePublicOnly() {
+      await loadRepos();
+      showView(landingView());
+      maybeStartTour();
     }
 
     function disconnectPat() {
@@ -344,52 +853,161 @@
       state.connected = [];
       state.selectedRepos = new Set();
       state.report = null;
+      state.jobs = [];
       sessionStorage.removeItem("breakline_pat");
       document.getElementById("userBadge").classList.add("hidden");
+      document.getElementById("btnDisconnect").classList.add("hidden");
       document.getElementById("connectBtnTop").classList.remove("hidden");
       showView("connect");
     }
 
+    /* ───────────── Repositories ───────────── */
     async function loadRepos() {
-      const res = await fetch("/api/repos", { headers: authHeaders() });
-      const data = await res.json();
-      state.repos = data.repos || [];
-      state.connected = data.connected || [];
+      try {
+        const res = await fetch("/api/repos", { headers: authHeaders() });
+        const data = await res.json();
+        state.repos = data.repos || [];
+        state.connected = data.connected || [];
+      } catch { showToast("Error: could not load repositories"); }
       renderRepoGrid();
       renderSidebar();
+      if (state.view === "overview") renderOverview();
+    }
+
+    function repoHealth(c) {
+      if (!c.scannedAt) return { dot: "dot-idle", label: "Not scanned" };
+      if (c.p0Count > 0) return { dot: "dot-danger", label: "Critical" };
+      if (c.p1Count > 0) return { dot: "dot-warning", label: "Needs attention" };
+      return { dot: "dot-success", label: "Healthy" };
+    }
+
+    const REPO_TABS = [["issues", "Issues", "alert"], ["stack", "Stack", "layers"], ["history", "Job history", "history"], ["settings", "Settings", "settings"]];
+    function tabCount(tab) {
+      const r = state.report;
+      if (!r) return 0;
+      return { issues: r.findings.length, stack: r.detectedStack.length, history: state.jobs.length }[tab] || 0;
+    }
+
+    function openIssues(c) {
+      return (c.p0Count || 0) + (c.p1Count || 0) + (c.p2Count || 0);
+    }
+
+    function renderSidebar() {
+      const el = document.getElementById("sidebarRepos");
+      const attention = state.connected.filter((c) => openIssues(c) > 0).length;
+      const total = document.getElementById("navAttention");
+      total.textContent = state.connected.length;
+      total.title = `${state.connected.length} monitored repositor${state.connected.length === 1 ? "y" : "ies"}`;
+      total.classList.toggle("hidden", !state.connected.length);
+      document.getElementById("navAttentionDot").classList.toggle("hidden", !attention);
+      if (!state.connected.length) {
+        el.innerHTML = `<div class="t-meta" style="padding:2px 10px">No repositories yet.</div>`;
+        return;
+      }
+      el.innerHTML = state.connected
+        .map((c) => {
+          const active = state.view === "dashboard" && state.report && state.report.repo === c.repo;
+          const sub = active
+            ? `<div class="subnav" data-tour="repo-sections">${REPO_TABS.map(([id, label, ic]) => {
+                const n = id === "issues" ? tabCount(id) : 0; // only Issues carries a (red) count
+                return `<button class="sub-item ${state.repoTab === id ? "active" : ""}" onclick="setRepoTab('${id}')" title="${label}">${icon(ic)}<span class="lbl2">${label}</span>${n ? `<span class="count-bubble">${n}</span>` : ""}</button>`;
+              }).join("")}</div>`
+            : "";
+          return `<div class="repo-link ${active ? "active" : ""}" data-repo="${esc(c.repo)}" onclick="loadOrScanRepo(this.dataset.repo)" title="${esc(c.repo)}">
+              <span class="initial">${esc(splitRepo(c.repo).name.slice(0, 2))}</span>
+              <span class="name truncate">${esc(splitRepo(c.repo).name)}</span>
+              ${openIssues(c) ? `<span class="count-bubble" title="${openIssues(c)} open issue${openIssues(c) === 1 ? "" : "s"}">${openIssues(c)}</span><span class="alert-dot"></span>` : ""}
+            </div>${sub}`;
+        })
+        .join("");
+    }
+
+    function renderOverview() {
+      const list = state.connected;
+      const critical = list.reduce((n, c) => n + (c.p0Count || 0), 0);
+      const high = list.reduce((n, c) => n + (c.p1Count || 0), 0);
+      const prs = list.reduce((n, c) => n + (c.prsCreated || 0), 0);
+      const attention = list.filter((c) => c.p0Count > 0 || c.p1Count > 0).length;
+      document.getElementById("overviewSub").textContent = list.length
+        ? `${attention} of ${list.length} repositories need attention`
+        : "Breakline isn't watching any repositories yet.";
+      document.getElementById("overviewCount").textContent = list.length;
+      document.getElementById("overviewStats").innerHTML =
+        stat("Repositories", list.length) +
+        stat("Critical (P0)", critical, critical ? "danger" : "") +
+        stat("High (P1)", high, high ? "warning" : "") +
+        stat("Fix PRs opened", prs);
+
+      const box = document.getElementById("overviewList");
+      if (!list.length) {
+        box.innerHTML = `<div class="dashed empty">
+            <div class="empty-icon">${icon("shield")}</div>
+            <div class="empty-title">No repositories yet</div>
+            <div class="empty-desc">Add a repository and Breakline will check it for CVEs, breaking API changes, deprecated AI models and stale docs.</div>
+            <button class="btn btn-primary btn-sm" style="margin-top:16px" onclick="showView('picker')">${icon("plus")} Add repository</button>
+          </div>`;
+        return;
+      }
+      const sorted = [...list].sort((a, b) => (b.p0Count - a.p0Count) || (b.p1Count - a.p1Count));
+      box.innerHTML = sorted
+        .map((c) => {
+          const { owner, name } = splitRepo(c.repo);
+          const h = repoHealth(c);
+          const badges = [
+            c.p0Count ? `<span class="badge badge-danger">${c.p0Count} P0</span>` : "",
+            c.p1Count ? `<span class="badge badge-warning">${c.p1Count} P1</span>` : "",
+            !c.p0Count && !c.p1Count && c.scannedAt ? `<span class="badge badge-success">${icon("check")} Healthy</span>` : "",
+          ].join("");
+          const schedule = c.scheduleHours != null ? SCHEDULE_LABEL[c.scheduleHours] || `Every ${c.scheduleHours}h` : null;
+          const meta = [`Scanned ${timeAgo(c.scannedAt)}`, schedule, c.prsCreated ? `${c.prsCreated} PR${c.prsCreated === 1 ? "" : "s"} opened` : null]
+            .filter(Boolean).join('<span class="sep">·</span>');
+          return `<div class="row" data-repo="${esc(c.repo)}" onclick="loadOrScanRepo(this.dataset.repo)">
+              <span class="dot ${h.dot}"></span>
+              <div class="body">
+                <div class="title truncate">${owner ? `<span class="owner">${esc(owner)} / </span>` : ""}${esc(name)}</div>
+                <div class="meta">${meta}</div>
+              </div>
+              <div class="right">${badges}</div>
+              <span class="chev">${icon("chevron-right")}</span>
+            </div>`;
+        })
+        .join("");
     }
 
     function renderRepoGrid() {
+      const section = document.getElementById("yourRepos");
+      section.classList.toggle("hidden", !state.pat && !state.user);
       const q = (document.getElementById("repoSearch").value || "").toLowerCase();
       const filtered = state.repos.filter((r) => r.full_name.toLowerCase().includes(q) || (r.description || "").toLowerCase().includes(q));
       const grid = document.getElementById("repoGrid");
 
       if (filtered.length === 0) {
-        grid.innerHTML = `<div class="col-span-full text-center py-10 text-sm text-zinc-500 border border-dashed border-zinc-800 rounded-xl">
-          ${state.repos.length === 0 ? "No PAT connected yet — paste any public owner/repo above or click Demo Repo." : "No repositories match your filter."}
+        grid.innerHTML = `<div class="dashed empty" style="grid-column:1/-1">
+          <div class="empty-icon">${icon("search")}</div>
+          <div class="empty-title">${state.repos.length ? "No matches" : "No repositories found"}</div>
+          <div class="empty-desc">${state.repos.length ? "No repositories match your filter." : "Your token didn't return any repositories."}</div>
         </div>`;
+        updateSelectedButton();
         return;
       }
 
       grid.innerHTML = filtered
         .map((r) => {
           const checked = state.selectedRepos.has(r.full_name);
-          return `
-        <div class="text-left p-4 rounded-xl border transition ${checked ? "border-indigo-500 bg-indigo-500/10" : "border-zinc-800 bg-zinc-900/40 hover:border-zinc-700"}">
-          <div class="flex items-center justify-between gap-2">
-            <label class="flex items-center gap-2 cursor-pointer truncate">
-              <input type="checkbox" ${checked ? "checked" : ""} onchange="toggleRepoSelect('${esc(r.full_name)}')"
-                class="w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer" />
-              <span class="text-sm font-medium text-white truncate mono">${esc(r.name)}</span>
-            </label>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">${r.private ? "Private" : "Public"}</span>
-          </div>
-          <p class="text-xs text-zinc-500 mt-1.5 line-clamp-2 min-h-[2rem]">${esc(r.description || r.full_name)}</p>
-          <div class="mt-3 flex items-center justify-between text-[11px] text-zinc-500 mono">
-            <span>${esc(r.language || "Repo")} · ${(r.pushed_at || "").slice(0, 10)}</span>
-            <button onclick="scanRepo('${esc(r.full_name)}')" class="text-indigo-400 hover:text-indigo-300 font-medium">Scan now →</button>
-          </div>
-        </div>`;
+          return `<div class="card card-hover repo-card ${checked ? "card-selected" : ""}">
+            <div class="top">
+              <label class="check truncate" style="min-width:0">
+                <input type="checkbox" ${checked ? "checked" : ""} data-repo="${esc(r.full_name)}" onchange="toggleRepoSelect(this.dataset.repo)" />
+                <span class="truncate" style="font-weight:600">${esc(r.name)}</span>
+              </label>
+              ${r.private ? `<span class="badge badge-outline">Private</span>` : ""}
+            </div>
+            <p class="desc">${esc(r.description || "No description")}</p>
+            <div class="bottom">
+              <span class="t-meta">${esc(r.language || "—")}<span class="sep">·</span>${timeAgo(r.pushed_at)}</span>
+              <button class="btn btn-secondary btn-sm" data-repo="${esc(r.full_name)}" onclick="scanRepo(this.dataset.repo)">Scan</button>
+            </div>
+          </div>`;
         })
         .join("");
       updateSelectedButton();
@@ -406,160 +1024,133 @@
       if (!btn) return;
       const n = state.selectedRepos.size;
       btn.disabled = n === 0;
-      btn.textContent = `Monitor & Scan Selected (${n})`;
+      btn.textContent = `Monitor selected (${n})`;
     }
 
     async function monitorSelectedRepos() {
       const list = Array.from(state.selectedRepos);
       if (!list.length) return;
       const intervalHours = Number(document.getElementById("pickerCronSelect").value);
-      await fetch("/api/repos/configure", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ repos: list, intervalHours }),
-      });
-      showToast(`Configured ${list.length} repo(s) (Cron: ${intervalHours ? intervalHours + "h" : "Manual"})`);
+      await fetch("/api/repos/configure", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repos: list, intervalHours }) });
+      showToast(`Monitoring ${list.length} repo(s) · ${SCHEDULE_LABEL[intervalHours] || intervalHours + "h"}`);
+      state.selectedRepos.clear();
       await scanRepo(list[0]);
     }
 
     async function updateActiveCron(val) {
       if (!state.report) return;
       const intervalHours = Number(val);
-      const res = await fetch("/api/repos/configure", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ repo: state.report.repo, intervalHours }),
-      });
-      if (res.ok) {
-        state.report.scheduleHours = intervalHours;
-        showToast(`Cron schedule updated: ${intervalHours ? "Every " + intervalHours + "h" : "Manual Only"}`);
-      }
-    }
-
-    async function saveAlertEmail() {
-      const alertEmail = document.getElementById("alertEmailInput").value.trim();
-      if (!alertEmail) return;
-      localStorage.setItem("breakline_email", alertEmail);
-      if (state.report) {
-        await fetch("/api/repos/configure", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: state.report.repo, alertEmail }),
-        });
-      }
-      showToast(`Alert email saved: ${alertEmail}`);
+      const res = await fetch("/api/repos/configure", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo: state.report.repo, intervalHours }) });
+      if (res.ok) { state.report.scheduleHours = intervalHours; showToast(`Auto-scan: ${SCHEDULE_LABEL[intervalHours] || intervalHours + "h"}`); }
     }
 
     async function updateAutoPrToggle(checked) {
       if (!state.report) return;
-      const res = await fetch("/api/repos/configure", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ repo: state.report.repo, autoPrOnCron: checked }),
-      });
-      if (res.ok) {
-        state.report.autoPrOnCron = checked;
-        showToast(checked ? "Auto-PR on Cron enabled" : "Auto-PR on Cron disabled");
-      }
+      const res = await fetch("/api/repos/configure", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo: state.report.repo, autoPrOnCron: checked }) });
+      if (res.ok) { state.report.autoPrOnCron = checked; showToast(checked ? "Automatic fix PRs on" : "Automatic fix PRs off"); }
     }
 
     async function removeMonitoredRepo(repo) {
-      const [owner, name] = repo.split("/");
+      if (!repo || !confirm(`Stop monitoring ${repo}?`)) return;
+      const { owner, name } = splitRepo(repo);
       await fetch(`/api/repos/${owner}/${name}`, { method: "DELETE", headers: authHeaders() });
-      showToast(`Removed ${repo}`);
-      if (state.report && state.report.repo === repo) {
-        state.report = null;
-        showView("picker");
-      }
+      showToast(`Stopped monitoring ${repo}`);
+      if (state.report && state.report.repo === repo) state.report = null;
       await loadRepos();
+      showView("overview");
     }
 
     async function runCronAutopilotNow() {
       if (!state.report) return;
       const btn = document.getElementById("btnRunCronNow");
       btn.disabled = true;
-      btn.textContent = "Running Autopilot...";
+      btn.innerHTML = `<span class="spinner"></span> Running…`;
       try {
-        const res = await fetch("/api/cron/run-now", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: state.report.repo }),
-        });
+        const res = await fetch("/api/cron/run-now", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo: state.report.repo }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Autopilot failed");
         state.report = data.report;
         renderDashboard();
+        loadHistory();
         const n = (data.autoPrsCreated || []).length;
-        showToast(n > 0 ? `Autopilot raised ${n} new Fix PR(s)!` : "Autopilot scan done (all safe fixes already have PRs)");
+        showToast(n > 0 ? `Autopilot opened ${n} fix PR(s)` : "Autopilot done — nothing new to fix");
       } catch (err) {
         showToast("Error: " + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = "▶ Run Cron Autopilot Now";
+        btn.innerHTML = icon("play") + " Run autopilot now";
       }
     }
 
-    function renderSidebar() {
-      const el = document.getElementById("sidebarRepos");
-      if (!state.connected.length) {
-        el.innerHTML = `<div class="text-xs text-zinc-500">No repos scanned yet.</div>`;
-        return;
-      }
-      el.innerHTML = state.connected
-        .map((c) => {
-          const active = state.report && state.report.repo === c.repo;
-          const dot = c.p0Count > 0 ? "bg-red-500" : c.p1Count > 0 ? "bg-amber-400" : "bg-emerald-400";
-          return `
-            <div class="group flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg text-xs transition ${active ? "bg-zinc-800 text-white" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"}">
-              <button onclick="loadOrScanRepo('${esc(c.repo)}')" class="flex items-center gap-2 truncate mono text-left flex-1">
-                <span class="w-2 h-2 rounded-full ${dot} shrink-0"></span>
-                <span class="truncate">${esc(c.repo.split("/")[1] || c.repo)}</span>
-              </button>
-              <div class="flex items-center gap-1.5 shrink-0">
-                ${c.p0Count > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 mono">${c.p0Count} P0</span>` : ""}
-                <button onclick="removeMonitoredRepo('${esc(c.repo)}')" title="Remove repo"
-                  class="opacity-60 group-hover:opacity-100 text-zinc-500 hover:text-red-400 px-1 text-sm leading-none">×</button>
-              </div>
-            </div>`;
-        })
-        .join("");
-    }
-
+    /* ───────────── Scanning ───────────── */
     async function loadOrScanRepo(repo) {
-      showView("dashboard");
-      const [owner, name] = repo.split("/");
+      const { owner, name } = splitRepo(repo);
       const res = await fetch(`/api/scans/${owner}/${name}`, { headers: authHeaders() });
       if (res.ok) {
-        state.report = await res.json();
-        renderDashboard();
-        renderSidebar();
+        openReport(await res.json());
       } else {
         await scanRepo(repo);
       }
     }
 
+    function openReport(report) {
+      const switching = !state.report || state.report.repo !== report.repo;
+      state.report = report;
+      if (switching) {
+        state.filter = "all";
+        state.repoTab = "issues";
+        state.open = new Set(report.findings.length ? [report.findings[0].id] : []);
+      }
+      if (switching) state.jobs = [];
+      showView("dashboard");
+      renderDashboard();
+      loadHistory();
+    }
+
+    function renderSkeleton() {
+      document.getElementById("issueFilters").innerHTML = "";
+      document.getElementById("findingsList").innerHTML = [0, 1, 2]
+        .map(() => `<div class="card issue" style="padding:16px;display:flex;gap:12px;align-items:center">
+            <div class="skeleton" style="width:34px;height:20px;border-radius:999px"></div>
+            <div style="flex:1"><div class="skeleton" style="width:55%;height:14px"></div><div class="skeleton" style="width:30%;height:10px;margin-top:8px"></div></div>
+          </div>`)
+        .join("");
+    }
+
     async function scanRepo(repo, forceFullScan = false) {
       if (!repo || !repo.trim()) return;
+      repo = repo.trim();
+      const loading = document.getElementById("scanLoading");
+      loading.classList.remove("hidden");
+      const sameRepo = state.report && state.report.repo === repo;
+      document.getElementById("loadingTitle").textContent = sameRepo
+        ? (forceFullScan ? "Running a full scan…" : "Checking what changed since the last run…")
+        : `Scanning ${repo.replace(/^https?:\/\/github\.com\//, "")}…`;
       showView("dashboard");
-      document.getElementById("scanLoading").classList.remove("hidden");
-      document.getElementById("loadingTitle").textContent = `Scanning ${repo.trim()}...`;
+      if (!state.report || state.report.repo !== repo) {
+        document.getElementById("activeRepoTitle").textContent = splitRepo(repo.replace(/^https?:\/\/github\.com\//, "")).name;
+        document.getElementById("scanMetaLine").textContent = "";
+        document.getElementById("scanTime").textContent = "Scanning…";
+        setRepoLink(repo);
+        setRepoTab("issues", false);
+        renderSkeleton();
+      }
+      document.getElementById("btnRescan").disabled = true;
 
       try {
-        const res = await fetch("/api/scan", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: repo.trim(), forceFullScan }),
-        });
+        const res = await fetch("/api/scan", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo, forceFullScan }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Scan failed");
-        state.report = data;
         await loadRepos();
-        renderDashboard();
-        showToast(`Scan finished in ${(data.durationMs / 1000).toFixed(1)}s (${data.scanMode === "incremental_manifest" ? "Incremental" : "Bootstrap"})`);
+        openReport(data);
+        showToast(`Scan finished in ${(data.durationMs / 1000).toFixed(1)}s`);
       } catch (err) {
         showToast("Error: " + err.message);
+        if (state.report) renderDashboard();
+        else showView(landingView());
       } finally {
-        document.getElementById("scanLoading").classList.add("hidden");
+        loading.classList.add("hidden");
+        document.getElementById("btnRescan").disabled = false;
       }
     }
 
@@ -567,82 +1158,102 @@
       if (state.report) scanRepo(state.report.repo);
     }
 
+    /* ───────────── Repo page ───────────── */
     function renderDashboard() {
       const r = state.report;
       if (!r) return;
+      const { owner, name } = splitRepo(r.repo);
+      document.getElementById("activeRepoTitle").innerHTML = (owner ? `<span class="muted" style="font-weight:400">${esc(owner)} / </span>` : "") + esc(name);
+      setRepoLink(r.repo);
+      const sha = (r.headSha || "").slice(0, 7);
+      const repoUrl = document.getElementById("repoGithubLink").href;
+      document.getElementById("scanMetaLine").innerHTML = [
+        `<span class="ref" title="Branch that was scanned">${icon("branch")} ${esc(r.branch)}</span>`,
+        sha
+          ? `<a class="ref ref-link" href="${esc(repoUrl)}/commit/${esc(r.headSha)}" target="_blank" rel="noopener" title="Latest commit on ${esc(r.branch)} when this scan ran. Open on GitHub">${icon("commit")} commit <span class="mono">${esc(sha)}</span></a>`
+          : "",
+        `<span>${r.scanMode === "incremental_manifest" ? "Incremental scan" : "Full scan"}</span>`,
+      ].filter(Boolean).join('<span class="sep">·</span>');
+      const scanTime = document.getElementById("scanTime");
+      scanTime.textContent = `Scanned ${timeAgo(r.scannedAt)}`;
+      scanTime.title = r.scannedAt ? new Date(r.scannedAt).toLocaleString() : "";
 
-      document.getElementById("activeRepoTitle").textContent = r.repo;
-      const modeBadge = document.getElementById("scanModeBadge");
-      if (r.scanMode === "incremental_manifest") {
-        modeBadge.textContent = "Incremental Fast Scan (Agent Memory)";
-        modeBadge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 mono";
-      } else {
-        modeBadge.textContent = "Bootstrap Full Scan (Memory Saved)";
-        modeBadge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 mono";
-      }
 
-      const crawlSummary = (r.crawlSources || []).map((c) => `${c.vendor}:${c.method}`).join(", ") || "none";
-      document.getElementById("scanMetaLine").textContent =
-        `branch: ${r.branch} · sha: ${r.headSha.slice(0, 7)} · AI: ${r.aiModelUsed || "@cf/openai/gpt-oss-120b"} · sources: ${crawlSummary} · ${(r.durationMs / 1000).toFixed(1)}s`;
       const cronSel = document.getElementById("dashCronSelect");
       if (cronSel) cronSel.value = String(r.scheduleHours ?? 6);
       const autoPrEl = document.getElementById("dashAutoPrToggle");
       if (autoPrEl) autoPrEl.checked = r.autoPrOnCron !== false;
 
-      document.getElementById("kpiCritical").textContent = `${r.summary.p0Count} P0 · ${r.summary.p1Count} P1 · ${r.summary.p2Count} P2`;
-      document.getElementById("kpiPrs").textContent = `${r.summary.prsCreated}`;
-
-      const emailBox = document.getElementById("autoEmailStatus");
-      if (emailBox) {
-        const logs = r.autoEmailLogs || [];
-        emailBox.innerHTML = logs.length
-          ? logs
-              .map((l) =>
-                l.delivered
-                  ? `<div class="text-emerald-400">✓ ${esc(l.label)} (${l.count}) emailed</div>`
-                  : `<div class="text-amber-300" title="${esc(l.error || "")}">! ${esc(l.label)}: ${esc(l.error || "unverified email")}</div>`
-              )
-              .join("")
-          : `<div class="text-zinc-500">Auto-emails separate reports for Security, API & Model issues on every scan.</div>`;
-      }
-
-      document.getElementById("scanStepsList").innerHTML = r.steps
-        .map((s) => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${esc(s)}</span></li>`)
-        .join("");
-
-      document.getElementById("stackPills").innerHTML = r.detectedStack.length
-        ? r.detectedStack
-            .map((s) => {
-              const dot = s.status === "critical" ? "bg-red-500" : s.status === "warning" ? "bg-amber-400" : "bg-emerald-400";
-              const tag = s.kind === "ai_model" ? "MODEL" : s.kind === "api" ? "API" : "PKG";
-              const inner = `<span class="w-1.5 h-1.5 rounded-full ${dot}"></span><span class="text-[10px] text-zinc-500">${tag}</span><span class="text-zinc-200">${esc(s.name)}${s.version ? "@" + esc(s.version) : ""}</span>`;
-              return s.officialUrl
-                ? `<a href="${esc(s.officialUrl)}" target="_blank" class="inline-flex items-center gap-1.5 text-xs mono px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-600">${inner}</a>`
-                : `<span class="inline-flex items-center gap-1.5 text-xs mono px-2.5 py-1 rounded-md bg-zinc-950 border border-zinc-800">${inner}</span>`;
-            })
-            .join("")
-        : `<span class="text-xs text-zinc-500">No external APIs or packages detected.</span>`;
-
+      renderFilters();
       renderFindings();
+      renderStack();
+      renderScanDetails();
+      renderEmailStatus();
+      setRepoTab(state.repoTab, false);
+      renderSidebar();
+    }
+
+    function setRepoLink(repo) {
+      const clean = String(repo || "").replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, "");
+      document.getElementById("repoGithubLink").href = `https://github.com/${clean}`;
+    }
+
+    function renderPanelCount() {
+      const n = tabCount(state.repoTab);
+      const el = document.getElementById("panelCount");
+      el.textContent = n;
+      el.classList.toggle("hidden", !n || state.repoTab === "settings");
+    }
+
+    function setRepoTab(tab, scroll = true) {
+      state.repoTab = tab;
+      const meta = REPO_TABS.find(([id]) => id === tab);
+      document.getElementById("panelTitle").textContent = meta ? meta[1] : "";
+      renderPanelCount();
+      renderSidebar();
+      document.getElementById("panelIssues").classList.toggle("hidden", tab !== "issues");
+      document.getElementById("panelStack").classList.toggle("hidden", tab !== "stack");
+      document.getElementById("panelSettings").classList.toggle("hidden", tab !== "settings");
+      document.getElementById("panelHistory").classList.toggle("hidden", tab !== "history");
+      if (tab === "history" && state.report) loadHistory();
+    }
+
+    function renderFilters() {
+      const r = state.report;
+      const pool = r.findings;
+      const counts = { all: pool.length };
+      pool.forEach((f) => (counts[f.category] = (counts[f.category] || 0) + 1));
+      document.getElementById("issueFilters").innerHTML = r.findings.length
+        ? FILTERS.filter(([id]) => id === "all" || counts[id])
+            .map(([id, label]) => `<button class="filter ${state.filter === id ? "active" : ""}" onclick="setFilter('${id}')">${label} <span class="n">${counts[id] || 0}</span></button>`)
+            .join("")
+        : "";
     }
 
     function setFilter(f) {
       state.filter = f;
-      document.querySelectorAll(".tab-btn").forEach((b) => {
-        const on = b.dataset.tab === f;
-        b.className = `tab-btn text-xs px-3 py-1.5 rounded-md ${on ? "bg-zinc-800 text-white font-medium" : "text-zinc-400 hover:text-white"}`;
-      });
+      renderFilters();
       renderFindings();
+    }
+
+    function toggleIssue(id) {
+      if (state.open.has(id)) state.open.delete(id);
+      else state.open.add(id);
+      const el = document.querySelector(`.issue[data-id="${CSS.escape(id)}"]`);
+      if (el) el.classList.toggle("open", state.open.has(id));
     }
 
     function renderDiff(diff) {
       return (diff || "")
         .split("\n")
-        .map((line) => {
-          const cls = line.startsWith("-") ? "diff-del" : line.startsWith("+") ? "diff-add" : "text-zinc-400";
-          return `<div class="px-3 py-0.5 ${cls}">${esc(line)}</div>`;
-        })
+        .map((line) => `<div class="${line.startsWith("-") ? "diff-del" : line.startsWith("+") ? "diff-add" : ""}">${esc(line) || " "}</div>`)
         .join("");
+    }
+
+    function issueStatus(f) {
+      if (f.actions.prUrl) return `<span class="badge badge-success">${icon("pr")} PR #${esc(f.actions.prNumber || "")}</span>`;
+      if (f.fixPlan.safeForAutoPr) return `<span class="badge">Auto-fix ready</span>`;
+      return `<span class="badge badge-outline">Needs review</span>`;
     }
 
     function renderFindings() {
@@ -652,119 +1263,232 @@
       const container = document.getElementById("findingsList");
 
       if (!list.length) {
-        container.innerHTML = `<div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-8 text-center text-sm text-zinc-400">
-          No issues in this category — everything looks clean.
+        container.innerHTML = `<div class="card empty">
+          <div class="empty-icon">${icon("check-circle")}</div>
+          <div class="empty-title">Nothing to fix</div>
+          <div class="empty-desc">No issues here. Breakline will keep watching on your schedule.</div>
         </div>`;
         return;
       }
 
       container.innerHTML = list
-        .map((f) => {
-          const sevBadge =
-            f.severity === "P0"
-              ? "bg-red-500/20 text-red-300 border-red-500/30"
-              : f.severity === "P1"
-                ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
-                : "bg-sky-500/20 text-sky-300 border-sky-500/30";
+        .map((f, idx) => {
+          const matches = [...f.codeMatches, ...f.staleDocMatches];
+          const meta = [CATEGORY_LABEL[f.category] || f.category, f.vendor, matches.length ? `${matches.length} location${matches.length === 1 ? "" : "s"}` : null]
+            .filter(Boolean).map(esc).join('<span class="sep">·</span>');
 
-          const catLabel = { security_cve: "CVE / Security", model_deprecation: "AI Model", api_breaking: "Breaking API", stale_doc: "Stale Doc" }[f.category] || f.category;
-
-          const modelBox = f.modelReplacement
-            ? `<div class="mt-3 p-3 rounded-lg bg-indigo-500/10 border border-indigo-500/20 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <div><span class="text-zinc-400 block text-[10px] uppercase">Drop-in Upgrade</span><span class="mono text-white font-medium">${esc(f.modelReplacement.dropInModel)}</span></div>
-                <div><span class="text-zinc-400 block text-[10px] uppercase">Cheaper Option</span><span class="mono text-emerald-300 font-medium">${esc(f.modelReplacement.cheaperModel)} (~${f.modelReplacement.estimatedCostSavingsPct}% saved)</span></div>
-                <div><span class="text-zinc-400 block text-[10px] uppercase">Shutdown Date</span><span class="mono text-amber-300">${esc(f.modelReplacement.shutdownDate || "Legacy")}</span></div>
-              </div>`
+          const m = f.modelReplacement;
+          const modelBox = m
+            ? `<dl class="meta-grid">
+                <div><dt>Upgrade to</dt><dd>${esc(m.dropInModel)}</dd></div>
+                <div><dt>Or cheaper</dt><dd style="color:var(--success)">${esc(m.cheaperModel)} <span class="muted">−${esc(m.estimatedCostSavingsPct)}%</span></dd></div>
+                <div><dt>Shutdown</dt><dd style="color:var(--warning)">${esc(m.shutdownDate || "Legacy")}</dd></div>
+              </dl>`
             : "";
 
-          const matchesHtml = [...f.codeMatches, ...f.staleDocMatches]
-            .slice(0, 3)
-            .map(
-              (m) => `<div class="text-[11px] mono text-zinc-300 bg-zinc-950 border border-zinc-800/80 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
-                <span class="text-indigo-300 shrink-0">${esc(m.file)}:${m.line}</span>
-                <span class="truncate text-zinc-400">${esc(m.snippet)}</span>
+          const audit = f.actions.aiImpactAudit;
+          const auditBox = audit
+            ? `<div class="callout ${audit.verdict === "BLOCK_AUTO_PR" ? "callout-danger" : "callout-success"}" style="font-size:12.5px;padding:10px 14px;align-items:flex-start">${icon(audit.verdict === "BLOCK_AUTO_PR" ? "alert" : "sparkles")}
+                <div><strong>AI cross-file audit · ${esc(audit.verdict)}.</strong> ${esc(audit.summary)}
+                  <div style="font-size:11.5px;opacity:.8;margin-top:2px">Checked ${(audit.checkedFiles || []).length} files with ${esc(audit.modelUsed || "")}</div></div></div>`
+            : "";
+
+          const code = matches.length || f.fixPlan.diffPreview
+            ? `<div class="code-panel">
+                ${matches.slice(0, 3).map((mm) => `<div class="match-row"><span class="loc">${esc(mm.file)}:${mm.line}</span><span class="snip">${esc(mm.snippet)}</span></div>`).join("")}
+                ${matches.length > 3 ? `<div class="match-row faint">+${matches.length - 3} more</div>` : ""}
+                ${f.fixPlan.diffPreview ? `<div class="diff">${renderDiff(f.fixPlan.diffPreview)}</div>` : ""}
               </div>`
-            )
-            .join("");
+            : "";
 
           const prControl = f.actions.prUrl
-            ? `<a href="${esc(f.actions.prUrl)}" target="_blank" class="text-xs px-3 py-1.5 rounded-md bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-medium mono">Open PR #${f.actions.prNumber || ""} ↗</a>`
+            ? `<a href="${esc(f.actions.prUrl)}" target="_blank" rel="noopener" class="btn btn-success-soft btn-sm">${icon("pr")} View PR #${esc(f.actions.prNumber || "")} ${icon("external")}</a>`
             : f.fixPlan.safeForAutoPr
-              ? `<button onclick="raiseFixPr('${esc(f.id)}', this, false)" class="text-xs px-3 py-1.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white font-medium">Raise Fix PR</button>`
-              : `<button onclick="raiseFixPr('${esc(f.id)}', this, true)" class="text-xs px-3 py-1.5 rounded-md bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-medium">AI Rewrite & Raise Draft PR</button>
-                 <span class="text-[11px] text-amber-300/80">${esc(f.fixPlan.skipPrReason || "Needs Human Review")}</span>`;
-
-          const auditBox = f.actions.aiImpactAudit
-            ? (() => {
-                const blocked = f.actions.aiImpactAudit.verdict === "BLOCK_AUTO_PR";
-                const boxCls = blocked
-                  ? "bg-red-500/10 border-red-500/30 text-red-200"
-                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-200";
-                const subCls = blocked ? "text-red-400/80" : "text-emerald-400/80";
-                return `<div class="mt-3 p-2.5 rounded-lg border text-[11px] ${boxCls}">
-                  <span class="font-semibold mono">AI Cross-File Audit (${esc(f.actions.aiImpactAudit.verdict)}):</span>
-                  ${esc(f.actions.aiImpactAudit.summary)}
-                  <span class="${subCls} mono block mt-0.5">Checked ${f.actions.aiImpactAudit.checkedFiles.length} files via ${esc(f.actions.aiImpactAudit.modelUsed)}</span>
-                </div>`;
-              })()
-            : "";
+              ? `<button data-id="${esc(f.id)}" onclick="raiseFixPr(this.dataset.id, this, false)" class="btn btn-primary btn-sm">${icon("pr")} Raise fix PR</button>`
+              : `<button data-id="${esc(f.id)}" onclick="raiseFixPr(this.dataset.id, this, true)" class="btn btn-warning-soft btn-sm" title="${esc(f.fixPlan.skipPrReason || "Needs human review")}">${icon("sparkles")} Draft PR with AI</button>`;
 
           return `
-            <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
-              <div class="flex items-start justify-between gap-3 flex-wrap">
-                <div class="space-y-1">
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <span class="text-[11px] px-2 py-0.5 rounded border font-semibold mono ${sevBadge}">${f.severity}</span>
-                    <span class="text-[11px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">${catLabel}</span>
-                    <span class="text-[11px] text-zinc-500 mono">${esc(f.vendor)}</span>
+            <article class="card issue ${state.open.has(f.id) ? "open" : ""}" data-id="${esc(f.id)}" ${idx === 0 ? 'data-tour="issue"' : ""}>
+              <button class="issue-head" data-id="${esc(f.id)}" onclick="toggleIssue(this.dataset.id)">
+                <span class="badge badge-sev ${SEVERITY_BADGE[f.severity] || ""}">${esc(f.severity)}</span>
+                <div class="body">
+                  <div class="title truncate">${esc(f.title)}</div>
+                  <div class="meta">${meta}</div>
+                </div>
+                ${issueStatus(f)}
+                <span class="chev">${icon("chevron-right")}</span>
+              </button>
+              <div class="issue-body">
+                <p class="issue-reason">${esc(f.reason)}</p>
+                ${!f.fixPlan.safeForAutoPr && !f.actions.prUrl ? `<p class="t-meta" style="color:var(--warning)">${esc(f.fixPlan.skipPrReason || "Needs human review before a PR is raised.")}</p>` : ""}
+                ${modelBox}
+                ${auditBox}
+                ${code}
+                <div class="issue-foot">
+                  <div class="group">
+                    ${prControl}
+                    ${f.fixPlan.diffPreview ? `<button class="btn btn-ghost btn-sm" data-id="${esc(f.id)}" onclick="copyDiff(this.dataset.id)">${icon("copy")} Copy diff</button>` : ""}
                   </div>
-                  <h3 class="text-sm font-semibold text-white">${esc(f.title)}</h3>
-                </div>
-                <a href="${esc(f.officialUrl)}" target="_blank" class="text-xs text-indigo-400 hover:text-indigo-300 whitespace-nowrap">Official Doc ↗</a>
-              </div>
-
-              <p class="text-xs text-zinc-300 mt-2 leading-relaxed">${esc(f.reason)}</p>
-              ${modelBox}
-              ${auditBox}
-
-              ${matchesHtml ? `<div class="mt-3 space-y-1.5">${matchesHtml}</div>` : ""}
-
-              <div class="mt-3 rounded-lg border border-zinc-800 bg-zinc-950 overflow-hidden text-xs mono">
-                ${renderDiff(f.fixPlan.diffPreview)}
-              </div>
-
-              <div class="mt-3.5 pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-2 flex-wrap">${prControl}</div>
-                <div class="flex items-center gap-2">
-                  <button onclick="copyText(${JSON.stringify(f.fixPlan.diffPreview)})" class="text-xs px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300">
-                    Copy Diff
-                  </button>
+                  ${f.officialUrl ? `<a href="${esc(f.officialUrl)}" target="_blank" rel="noopener" class="btn btn-link">Source ${icon("external")}</a>` : ""}
                 </div>
               </div>
-            </div>`;
+            </article>`;
         })
         .join("");
     }
 
+    function renderStack() {
+      const r = state.report;
+      const groups = [["api", "External APIs"], ["ai_model", "AI models"], ["package", "Packages"]];
+      const html = groups
+        .map(([kind, label]) => {
+          const items = r.detectedStack.filter((s) => s.kind === kind);
+          if (!items.length) return "";
+          return `<div>
+              <div class="section-title"><h3 class="t-heading">${label}</h3><span class="count-pill">${items.length}</span></div>
+              <div class="stack">${items
+                .map((s) => {
+                  const inner = `<span class="dot ${STATUS_DOT[s.status] || "dot-idle"}"></span><span>${esc(s.name)}${s.version ? '<span class="faint">@' + esc(s.version) + "</span>" : ""}</span>`;
+                  return s.officialUrl ? `<a class="chip" href="${esc(s.officialUrl)}" target="_blank" rel="noopener" title="Open official source">${inner}</a>` : `<span class="chip">${inner}</span>`;
+                })
+                .join("")}</div>
+            </div>`;
+        })
+        .join("");
+      document.getElementById("panelStack").innerHTML = html || `<div class="card empty"><div class="empty-icon">${icon("inbox")}</div><div class="empty-title">Nothing detected</div><div class="empty-desc">No external APIs, AI models or packages were found.</div></div>`;
+    }
+
+    function renderScanDetails() {
+      const r = state.report;
+      const sources = (r.crawlSources || []).map((c) => c.vendor).join(", ") || "—";
+      const rows = [
+        ["Branch", `${r.branch}${r.headSha ? " @ " + r.headSha.slice(0, 7) : ""}`],
+        ["Mode", r.scanMode === "incremental_manifest" ? "Incremental (agent memory)" : "Full scan (memory saved)"],
+        ["Analysis", r.aiModelUsed || "@cf/openai/gpt-oss-120b"],
+        ["Changelogs", sources],
+        ["Duration", `${(r.durationMs / 1000).toFixed(1)}s`],
+      ];
+      document.getElementById("scanDetails").innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+      document.getElementById("scanStepsList").innerHTML = (r.steps || []).map((st) => `<li>${icon("check")}<span>${esc(st)}</span></li>`).join("");
+    }
+
+    /* ───────────── Job history ───────────── */
+    const TRIGGER_LABEL = { manual: "Manual", schedule: "Scheduled", autopilot: "Autopilot" };
+
+    async function loadHistory() {
+      if (!state.report) return;
+      const repo = state.report.repo;
+      try {
+        const { owner, name } = splitRepo(repo);
+        const res = await fetch(`/api/history/${owner}/${name}`, { headers: authHeaders() });
+        const data = res.ok ? await res.json() : { jobs: [] };
+        if (!state.report || state.report.repo !== repo) return; // user switched repos meanwhile
+        state.jobs = data.jobs || [];
+      } catch {
+        state.jobs = [];
+      }
+      renderHistory();
+    }
+
+    function jobTitle(j) {
+      if (j.kind === "scan") {
+        if (j.trigger === "manual") return j.scan && j.scan.scanMode !== "incremental_manifest" ? "Full scan" : "Run now";
+        return `${TRIGGER_LABEL[j.trigger] || "Manual"} run`;
+      }
+      if (j.kind === "fix_pr") return "Fix PR opened";
+      if (j.kind === "manifest_pr") return "BREAKLINE.md PR opened";
+      if (j.kind === "email") return "Email alert";
+      return j.kind;
+    }
+
+    function jobIcon(j) {
+      if (j.status === "failed") return ["fail", "alert"];
+      if (j.kind === "scan") return [j.scan && (j.scan.newFindings || []).length ? "warn" : "ok", j.trigger === "schedule" ? "calendar" : j.trigger === "autopilot" ? "play" : "scan"];
+      if (j.kind === "email") return ["", "mail"];
+      return ["ok", "pr"];
+    }
+
+    function renderHistory() {
+      renderPanelCount();
+      renderSidebar();
+      const box = document.getElementById("panelHistory");
+      if (!state.jobs.length) {
+        box.innerHTML = `<div class="card empty">
+            <div class="empty-icon">${icon("history")}</div>
+            <div class="empty-title">No runs recorded yet</div>
+            <div class="empty-desc">Every scan, scheduled run, fix PR and alert for this repo will show up here, with what changed since the run before.</div>
+          </div>`;
+        return;
+      }
+      box.innerHTML = `<div class="card jobs">${state.jobs
+        .map((j) => {
+          const [tone, ic] = jobIcon(j);
+          const s = j.scan;
+          const chips = [];
+          if (j.status === "failed") chips.push(`<span class="badge badge-danger">Failed</span>`);
+          if (s) {
+            if (s.newFindings.length) chips.push(`<span class="badge badge-danger">+${s.newFindings.length} new</span>`);
+            if (s.resolvedFindings.length) chips.push(`<span class="badge badge-success">${s.resolvedFindings.length} resolved</span>`);
+            chips.push(`<span class="badge">${s.p0} P0 · ${s.p1} P1 · ${s.p2} P2</span>`);
+            chips.push(`<span class="badge badge-outline" title="Branch and commit that were scanned">${esc(s.branch)} · <span class="mono">${esc((s.headSha || "").slice(0, 7))}</span></span>`);
+            chips.push(`<span class="badge badge-outline">${s.scanMode === "incremental_manifest" ? "Incremental" : "Full scan"}</span>`);
+          }
+          (j.prs || []).forEach((pr) => chips.push(`<a class="badge badge-success" href="${esc(pr.prUrl)}" target="_blank" rel="noopener" title="${esc(pr.title)}">${icon("pr")} PR #${esc(pr.prNumber)}</a>`));
+          if (j.email) chips.push(`<span class="badge ${j.email.delivered ? "badge-success" : ""}">${j.email.delivered ? "Delivered" : "Preview only"}</span>`);
+
+          const lists = s && (s.newFindings.length || s.resolvedFindings.length)
+            ? `<details><summary>What changed</summary>
+                ${s.newFindings.length ? `<ul class="new">${s.newFindings.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+                ${s.resolvedFindings.length ? `<ul class="fixed">${s.resolvedFindings.map((t) => `<li><s>${esc(t)}</s></li>`).join("")}</ul>` : ""}
+              </details>`
+            : "";
+          const when = new Date(j.startedAt);
+          const duration = j.durationMs ? ` · ${(j.durationMs / 1000).toFixed(1)}s` : "";
+          return `<div class="job">
+              <span class="job-icon ${tone}">${icon(ic)}</span>
+              <div class="body">
+                <div class="head"><span class="what">${esc(jobTitle(j))}</span><span class="when" title="${esc(when.toLocaleString())}">${timeAgo(j.startedAt)}${duration}</span></div>
+                <div class="summary">${esc(j.summary)}</div>
+                ${chips.length ? `<div class="chips">${chips.join("")}</div>` : ""}
+                ${lists}
+              </div>
+            </div>`;
+        })
+        .join("")}</div>`;
+    }
+
+    /* ───────────── More menu ───────────── */
+    function toggleMenu(force) {
+      const menu = document.getElementById("moreMenu");
+      const open = force ?? menu.classList.contains("hidden");
+      if (open && state.report) {
+        const r = state.report;
+        menu.innerHTML = [
+          `<button class="menu-item" onclick="toggleMenu(false); openManifestModal()">${icon("file")} View agent memory</button>`,
+          `<button class="menu-item" onclick="toggleMenu(false); scanRepo(state.report.repo, true)">${icon("refresh")} Run full scan</button>`,
+          `<div style="height:1px;background:var(--border);margin:4px 0"></div>`,
+          `<button class="menu-item" style="color:var(--danger)" onclick="toggleMenu(false); removeMonitoredRepo(state.report.repo)">${icon("trash")} Stop monitoring</button>`,
+        ].join("");
+      }
+      menu.classList.toggle("hidden", !(open && state.report));
+    }
+
+    /* ───────────── Actions ───────────── */
     async function raiseFixPr(findingId, btn, allowAiRewrite = false) {
       btn.disabled = true;
-      btn.textContent = allowAiRewrite ? "AI Rewriting Code & Opening Draft PR..." : "AI Auditing Codebase & Creating PR...";
+      btn.innerHTML = `<span class="spinner"></span> ${allowAiRewrite ? "Drafting PR…" : "Opening PR…"}`;
       try {
-        const res = await fetch("/api/action/pr", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: state.report.repo, findingId, allowAiRewrite }),
-        });
+        const res = await fetch("/api/action/pr", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo: state.report.repo, findingId, allowAiRewrite }) });
         const data = await res.json();
         if (res.status === 409 && data.audit) {
-          const f = state.report.findings.find((x) => x.id === findingId);
-          if (f) {
-            f.actions.aiImpactAudit = data.audit;
-            f.fixPlan.safeForAutoPr = false;
-            f.fixPlan.skipPrReason = `Blocked by AI Cross-File Audit: ${data.audit.summary}`;
+          const fb = state.report.findings.find((x) => x.id === findingId);
+          if (fb) {
+            fb.actions.aiImpactAudit = data.audit;
+            fb.fixPlan.safeForAutoPr = false;
+            fb.fixPlan.skipPrReason = `Blocked by AI cross-file audit: ${data.audit.summary}`;
           }
           renderDashboard();
-          showToast("AI Cross-File Audit protected your repo — bad PR blocked!");
+          showToast("AI cross-file audit blocked this PR to protect your repo", true);
           return;
         }
         if (!res.ok) throw new Error(data.error || "Failed to create PR");
@@ -776,98 +1500,224 @@
           state.report.summary.prsCreated += 1;
         }
         renderDashboard();
-        showToast(`${allowAiRewrite ? "AI Draft PR" : "Fix PR"} #${data.prNumber} created!`);
+        loadHistory();
+        showToast(`${allowAiRewrite ? "Draft PR" : "Fix PR"} #${data.prNumber} opened`);
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = allowAiRewrite ? "AI Rewrite & Raise Draft PR" : "Raise Fix PR";
-        showToast("PR Error: " + err.message);
+        btn.innerHTML = allowAiRewrite ? icon("sparkles") + " Draft PR with AI" : icon("pr") + " Raise fix PR";
+        showToast("PR error: " + err.message, true);
       }
     }
 
-    async function raiseManifestPr() {
-      if (!state.report) return;
-      const btn = document.getElementById("btnPrManifest");
-      btn.disabled = true;
-      btn.textContent = "Creating PR...";
-      try {
-        const res = await fetch("/api/action/breakline-md", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: state.report.repo }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Failed to create BREAKLINE.md PR");
-        state.report.breaklineMdPrUrl = data.prUrl;
-        renderDashboard();
-        showToast(`Created BREAKLINE.md PR #${data.prNumber}!`);
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = "PR BREAKLINE.md";
-        showToast("Error: " + err.message);
+    async function saveAlertEmail() {
+      const alertEmail = document.getElementById("alertEmailInput").value.trim();
+      if (!alertEmail) return;
+      localStorage.setItem("breakline_email", alertEmail);
+      if (state.report) {
+        await fetch("/api/repos/configure", { method: "POST", headers: authHeaders(), body: JSON.stringify({ repo: state.report.repo, alertEmail }) });
       }
+      showToast(`Alert email saved: ${alertEmail}`);
     }
 
-    async function sendFindingEmail(findingId, btn) {
-      const toEmail = document.getElementById("alertEmailInput").value.trim();
-      if (toEmail) localStorage.setItem("breakline_email", toEmail);
-      btn.disabled = true;
-      btn.textContent = "Sending...";
-      try {
-        const res = await fetch("/api/action/email", {
-          method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ repo: state.report.repo, findingId, toEmail: toEmail || undefined }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Email failed");
-        const f = state.report.findings.find((x) => x.id === findingId);
-        if (f) f.actions.emailSentAt = new Date().toISOString();
-        renderDashboard();
-        if (data.delivered) {
-          showToast(`Alert emailed to ${data.to} via ${data.mode}!`);
-        } else {
-          openModal(`Email Alert Preview (to: ${data.to})`, `Subject: ${data.subject}\n\n${data.previewText}`);
-        }
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = "Send Email Alert";
-        showToast("Error: " + err.message);
-      }
-    }
-
-    async function sendDigestEmail() {
-      if (!state.report) return;
-      const toEmail = document.getElementById("alertEmailInput").value.trim();
-      if (toEmail) localStorage.setItem("breakline_email", toEmail);
-      const res = await fetch("/api/action/email", {
-        method: "POST",
-        headers: authHeaders(),
-        body: JSON.stringify({ repo: state.report.repo, toEmail: toEmail || undefined }),
-      });
-      const data = await res.json();
-      if (data.delivered) showToast(`Digest emailed to ${data.to}!`);
-      else openModal(`Digest Email Preview (to: ${data.to})`, `Subject: ${data.subject}\n\n${data.previewText}`);
+    function renderEmailStatus() {
+      const logs = (state.report && state.report.autoEmailLogs) || [];
+      document.getElementById("autoEmailStatus").innerHTML = logs.length
+        ? logs.map((l) => l.delivered
+            ? `<li>${icon("check")}<span>${esc(l.label)} report (${l.count}) emailed to ${esc(l.to)}</span></li>`
+            : `<li style="color:var(--warning)">${icon("alert")}<span title="${esc(l.error || "")}">${esc(l.label)}: ${esc(l.error || "email not delivered")}</span></li>`).join("")
+        : `<li class="faint">No emails sent by the last scan.</li>`;
     }
 
     function openManifestModal() {
       if (!state.report) return;
-      openModal("BREAKLINE.md (Auto-Maintained Manifest)", state.report.breaklineMdPreview);
+      openModal("Agent memory (BREAKLINE.md)", state.report.breaklineMdPreview || "Nothing saved yet. It is written after the first scan.");
     }
-
     function openModal(title, body) {
       document.getElementById("modalTitle").textContent = title;
       document.getElementById("modalBody").textContent = body;
       document.getElementById("modalOverlay").classList.remove("hidden");
     }
-
     function closeModal() {
       document.getElementById("modalOverlay").classList.add("hidden");
     }
-
-    function copyText(text) {
-      navigator.clipboard.writeText(text);
-      showToast("Diff copied to clipboard");
+    function copyDiff(findingId) {
+      const f = state.report && state.report.findings.find((x) => x.id === findingId);
+      if (f) copyText(f.fixPlan.diffPreview || "");
     }
+    function copyText(text) {
+      navigator.clipboard.writeText(text).then(() => showToast("Diff copied"), () => showToast("Error: clipboard not available"));
+    }
+
+    /* ───────────── Product tour ─────────────
+       Same model as the shared Tour in sales-marketing-rooms (from Cadence): steps point at
+       [data-tour] elements, may switch page first (onEnter), and fall back to a centred card. */
+    const TOUR_KEY = "breakline:tour:v1"; // bump to show a changed tour to everyone again
+    const TOUR_WAIT_MS = 3000, TOUR_PAD = 6, TOUR_GAP = 12, TOUR_MARGIN = 12;
+    const tour = { open: false, steps: [], i: 0, raf: 0 };
+
+    function tourSteps() {
+      const hasRepos = state.connected.length > 0;
+      const openRepo = () => {
+        if (state.view === "dashboard" && state.report) return;
+        const repo = (state.report && state.report.repo) || state.connected[0].repo;
+        loadOrScanRepo(repo);
+      };
+      return [
+        { id: "intro", title: "Welcome to Breakline",
+          body: "Breakline watches your GitHub repositories for newly reported CVEs, breaking API changes and deprecated AI models, and opens fix PRs for the safe ones. Here's a one-minute tour." },
+        { id: "overview", target: "nav-overview", placement: "right", title: "Overview",
+          body: "Every repository Breakline monitors, sorted so the ones that need attention come first.", onEnter: () => showView("overview") },
+        { id: "add", target: "add-repo", placement: "bottom", title: "Add a repository",
+          body: "Paste any owner/repo or pick from your GitHub repos. The first scan learns the stack; later runs only check what changed.", onEnter: () => showView("overview") },
+        hasRepos && { id: "repos", target: "repo-list", placement: "right", title: "Your repositories",
+          body: "The red badge is the number of open issues. Click a repository to open it." },
+        hasRepos && { id: "sections", target: "repo-sections", placement: "right", title: "Inside a repository",
+          body: "Issues, the detected stack, a job history of every run and what changed, and the repository's settings.", onEnter: openRepo },
+        hasRepos && { id: "issue", target: "issue", placement: "bottom", title: "Every issue comes with its fix",
+          body: "Open an issue to see where it's used, the proposed diff and a one-click fix PR. Risky changes are flagged for review instead.",
+          onEnter: () => { openRepo(); if (state.repoTab !== "issues") setRepoTab("issues"); } },
+        hasRepos && { id: "run", target: "run-now", placement: "bottom", title: "Run now",
+          body: "Checks what changed since the last run. Breakline also runs on the schedule in Settings and emails you the results." },
+        { id: "collapse", target: "collapse", placement: "right", title: "Need more room?",
+          body: "Collapse the sidebar to icons. Your choice is remembered." },
+        { id: "done", target: "take-tour", placement: "top", title: "You're all set",
+          body: "Replay this tour any time from the ? button." },
+      ].filter(Boolean);
+    }
+
+    function startTour() {
+      toggleMenu(false);
+      closeModal();
+      tour.steps = tourSteps();
+      tour.i = 0;
+      tour.open = true;
+      document.getElementById("tourRoot").classList.remove("hidden");
+      showTourStep();
+    }
+
+    function closeTour(completed) {
+      tour.open = false;
+      cancelAnimationFrame(tour.raf);
+      document.getElementById("tourRoot").classList.add("hidden");
+      try { localStorage.setItem(TOUR_KEY, completed ? "done" : "skipped"); } catch {}
+    }
+
+    function tourNext() {
+      if (tour.i >= tour.steps.length - 1) closeTour(true);
+      else { tour.i++; showTourStep(); }
+    }
+    function tourBack() {
+      if (tour.i > 0) { tour.i--; showTourStep(); }
+    }
+
+    /** The first visible element for this anchor; "missing" = not rendered yet, "hidden" = rendered but not shown. */
+    function findTourTarget(target) {
+      const all = Array.from(document.querySelectorAll(`[data-tour="${target}"]`));
+      if (!all.length) return "missing";
+      return all.find((el) => el.getClientRects().length > 0) || "hidden";
+    }
+
+    function showTourStep() {
+      cancelAnimationFrame(tour.raf);
+      const step = tour.steps[tour.i];
+      const n = tour.steps.length, isLast = tour.i === n - 1;
+      const card = document.getElementById("tourCard");
+      card.classList.add("hidden");
+      document.getElementById("tourSpot").classList.add("hidden");
+      if (step.onEnter) step.onEnter();
+      card.innerHTML = `
+        <div class="t-overline">Step ${tour.i + 1} of ${n}</div>
+        <h2 id="tourTitle" class="t-heading" style="margin-top:4px">${esc(step.title)}</h2>
+        <p class="tour-body">${esc(step.body)}</p>
+        <div class="tour-foot">
+          ${isLast ? "<span></span>" : `<button class="tour-skip" onclick="closeTour(false)">Skip tour</button>`}
+          <div style="display:flex;gap:8px">
+            ${tour.i > 0 ? `<button class="btn btn-ghost btn-sm" onclick="tourBack()">Back</button>` : ""}
+            <button class="btn btn-primary btn-sm" id="tourPrimary" onclick="tourNext()">${isLast ? "Finish" : "Next"}</button>
+          </div>
+        </div>`;
+      if (!step.target) { placeTour(null); return; }
+      const started = performance.now();
+      let found = null, scrolled = false;
+      const tick = () => {
+        if (!tour.open || tour.steps[tour.i] !== step) return;
+        if (found && !found.isConnected) found = null; // the sidebar/list re-rendered: look again
+        if (!found) {
+          const r = findTourTarget(step.target);
+          if (r instanceof HTMLElement) {
+            found = r;
+            if (!scrolled) { found.scrollIntoView({ block: "nearest", inline: "nearest" }); scrolled = true; }
+          } else if (r === "hidden" || performance.now() - started > TOUR_WAIT_MS) {
+            placeTour(null);
+            return;
+          }
+        }
+        if (found) placeTour(found.getBoundingClientRect(), step.placement);
+        tour.raf = requestAnimationFrame(tick);
+      };
+      tour.raf = requestAnimationFrame(tick);
+    }
+
+    /** Spotlight `rect` and put the card on the asked side, flipping when there's no room. */
+    function placeTour(rect, placement = "bottom") {
+      const root = document.getElementById("tourRoot"), spot = document.getElementById("tourSpot"), card = document.getElementById("tourCard");
+      const firstShow = card.classList.contains("hidden");
+      card.classList.remove("hidden");
+      const vw = window.innerWidth, vh = window.innerHeight, cw = card.offsetWidth, ch = card.offsetHeight;
+      if (!rect) {
+        root.classList.add("centered");
+        spot.classList.add("hidden");
+        card.style.left = `${Math.max(TOUR_MARGIN, (vw - cw) / 2)}px`;
+        card.style.top = `${Math.max(TOUR_MARGIN, (vh - ch) / 2)}px`;
+      } else {
+        root.classList.remove("centered");
+        spot.classList.remove("hidden");
+        const box = { top: rect.top - TOUR_PAD, left: rect.left - TOUR_PAD, width: rect.width + TOUR_PAD * 2, height: rect.height + TOUR_PAD * 2 };
+        Object.assign(spot.style, { top: `${box.top}px`, left: `${box.left}px`, width: `${box.width}px`, height: `${box.height}px` });
+        const fits = (s) =>
+          s === "right" ? box.left + box.width + TOUR_GAP + cw + TOUR_MARGIN <= vw
+          : s === "left" ? box.left - TOUR_GAP - cw - TOUR_MARGIN >= 0
+          : s === "top" ? box.top - TOUR_GAP - ch - TOUR_MARGIN >= 0
+          : box.top + box.height + TOUR_GAP + ch + TOUR_MARGIN <= vh;
+        const opposite = { top: "bottom", bottom: "top", left: "right", right: "left" };
+        const side = fits(placement) || !fits(opposite[placement]) ? placement : opposite[placement];
+        let top, left;
+        if (side === "right" || side === "left") {
+          top = box.top + box.height / 2 - ch / 2;
+          left = side === "right" ? box.left + box.width + TOUR_GAP : box.left - TOUR_GAP - cw;
+        } else {
+          top = side === "bottom" ? box.top + box.height + TOUR_GAP : box.top - TOUR_GAP - ch;
+          left = box.left + box.width / 2 - cw / 2;
+        }
+        card.style.top = `${Math.max(TOUR_MARGIN, Math.min(top, vh - ch - TOUR_MARGIN))}px`;
+        card.style.left = `${Math.max(TOUR_MARGIN, Math.min(left, vw - cw - TOUR_MARGIN))}px`;
+      }
+      if (firstShow) document.getElementById("tourPrimary")?.focus();
+    }
+
+    /** Opens the tour once per browser, after the first landing in the app. */
+    function maybeStartTour() {
+      let seen = true;
+      try { seen = localStorage.getItem(TOUR_KEY) !== null; } catch {}
+      if (!seen) setTimeout(() => { if (!tour.open && state.view !== "connect") startTour(); }, 600);
+    }
+    window.addEventListener("resize", () => { if (tour.open) showTourStep(); });
+
+    /* ───────────── Global listeners ───────────── */
+    document.addEventListener("keydown", (e) => {
+      if (tour.open) {
+        if (e.key === "Escape") { e.preventDefault(); closeTour(false); }
+        else if (e.key === "ArrowRight") { e.preventDefault(); tourNext(); }
+        else if (e.key === "ArrowLeft") { e.preventDefault(); tourBack(); }
+        return;
+      }
+      if (e.key === "Escape") { closeModal(); toggleMenu(false); }
+    });
+    document.addEventListener("click", (e) => {
+      const path = e.composedPath(); // still valid after a popover re-renders the clicked element
+      const inside = (sel) => path.some((n) => n.matches && n.matches(sel));
+      if (!inside("#moreMenu") && !inside("#btnMore")) toggleMenu(false);
+    });
 
     init();
   </script>
