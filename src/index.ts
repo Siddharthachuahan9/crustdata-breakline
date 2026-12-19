@@ -63,10 +63,10 @@ async function resolveUserScope(token: string | undefined, env: Env): Promise<st
 
 const kRepos = (user: string) => `u:${user}:repos`;
 const kScan = (user: string, repo: string) => `u:${user}:scan:${repo.toLowerCase()}`;
+const kManifest = (user: string, repo: string) => `u:${user}:manifest:${repo.toLowerCase()}`;
 const kSched = (user: string, repo: string) => `u:${user}:schedule:${repo.toLowerCase()}`;
 const kPrDedupe = (user: string, repo: string, id: string) => `u:${user}:dedupe:pr:${repo.toLowerCase()}:${id}`;
 const kEmailDedupe = (user: string, repo: string, id: string) => `u:${user}:dedupe:email:${repo.toLowerCase()}:${id}`;
-const kManifestPr = (user: string, repo: string) => `u:${user}:dedupe:manifest-pr:${repo.toLowerCase()}`;
 
 function normalizeRepo(input: string): string {
   const cleaned = input.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/, "").replace(/\/+$/, "");
@@ -143,8 +143,11 @@ async function runRepositoryScan(params: {
   const headSha = meta.headSha;
   steps.push(`Connected to ${repo}@${branch} (${headSha.slice(0, 7)}) as @${userScope}`);
 
-  const existingManifestFile = forceFullScan ? null : await getSingleFile(repo, "BREAKLINE.md", branch, ghToken);
-  const parsedManifest = existingManifestFile ? parseBreaklineMd(existingManifestFile.content) : null;
+  // Read internally maintained BREAKLINE.md from KV (never pollutes user's repo!)
+  const existingManifestContent = forceFullScan
+    ? null
+    : await env.BREAKLINE_KV.get(kManifest(userScope, repo)).catch(() => null);
+  const parsedManifest = existingManifestContent ? parseBreaklineMd(existingManifestContent) : null;
 
   let scanMode: ScanReport["scanMode"] = "bootstrap_full";
   let files;
@@ -156,11 +159,11 @@ async function runRepositoryScan(params: {
     const combinedPaths = Array.from(new Set([...trackedPaths, ...changedSince]));
     files = await fetchRepoFiles(repo, branch, ghToken, combinedPaths);
     steps.push(
-      `Found BREAKLINE.md — incremental fast scan on ${files.length} tracked/changed file(s) (skipped full repo traversal)`
+      `Loaded internal BREAKLINE.md from Agent Memory — incremental fast scan on ${files.length} tracked/changed file(s)`
     );
   } else {
     files = await fetchRepoFiles(repo, branch, ghToken);
-    steps.push(`No BREAKLINE.md found — bootstrap full scan across ${files.length} repo file(s)`);
+    steps.push(`First scan — bootstrap full scan across ${files.length} repo file(s) & saved internal BREAKLINE.md`);
   }
 
   const deps = detectDependencies(files);
@@ -205,7 +208,9 @@ async function runRepositoryScan(params: {
     findings: allFindings,
   });
 
-  const breaklineMdPrUrl = (await env.BREAKLINE_KV.get(kManifestPr(userScope, repo)).catch(() => null)) || undefined;
+  // Always persist updated BREAKLINE.md internally in KV for this user + repo
+  await env.BREAKLINE_KV.put(kManifest(userScope, repo), breaklineMdPreview);
+  const breaklineMdPrUrl = undefined;
 
   const p0Count = allFindings.filter((f) => f.severity === "P0").length;
   const p1Count = allFindings.filter((f) => f.severity === "P1").length;
@@ -535,10 +540,8 @@ app.post("/api/action/pr", async (c) => {
       }
     }
 
+    // Keep Fix PRs clean — only commit the actual patched file (BREAKLINE.md stays internal in KV)
     const prFiles: Array<{ path: string; content: string }> = [{ path: targetFile, content: patchedContent }];
-    if (report.breaklineMdPreview) {
-      prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
-    }
 
     const pr = await createFixPullRequest({
       repo,
@@ -611,7 +614,6 @@ app.post("/api/action/breakline-md", async (c) => {
     });
 
     report.breaklineMdPrUrl = pr.prUrl;
-    await c.env.BREAKLINE_KV.put(kManifestPr(userScope, repo), pr.prUrl);
     await c.env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
 
     return c.json({ ok: true, prUrl: pr.prUrl, prNumber: pr.prNumber });
@@ -680,7 +682,6 @@ async function runCronAutopilotForRepo(params: {
           const openAsDraft = audit.verdict === "BLOCK_AUTO_PR";
 
           const prFiles: Array<{ path: string; content: string }> = [{ path: targetFile, content: patchedContent }];
-          if (report.breaklineMdPreview) prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
 
           const pr = await createFixPullRequest({
             repo,
