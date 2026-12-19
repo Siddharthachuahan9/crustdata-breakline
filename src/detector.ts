@@ -31,14 +31,29 @@ export function detectDependencies(files: RepoFile[]): DetectedDependency[] {
     if (base === "package.json") {
       try {
         const pkg = JSON.parse(file.content) as {
+          scripts?: Record<string, string>;
           dependencies?: Record<string, string>;
           devDependencies?: Record<string, string>;
         };
         const all = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+        const scripts = pkg.scripts || {};
         for (const [name, rawSpec] of Object.entries(all)) {
           const version = cleanVersion(rawSpec);
           if (!version || version === "*" || version === "latest") continue;
           const lineIdx = lines.findIndex((l) => l.includes(`"${name}"`));
+          const codeHits = findPackageUsage(name, codeFiles);
+          // Also check package.json scripts for CLI tools (e.g. gh-pages, vite, wrangler, eslint)
+          const cliBase = name.includes("/") ? name.split("/").pop() || name : name;
+          for (const [scriptName, scriptCmd] of Object.entries(scripts)) {
+            if (scriptCmd.includes(cliBase)) {
+              const sLine = lines.findIndex((l) => l.includes(`"${scriptName}"`));
+              codeHits.push({
+                file: file.path,
+                line: sLine >= 0 ? sLine + 1 : 1,
+                snippet: `scripts.${scriptName}: "${scriptCmd}"`,
+              });
+            }
+          }
           deps.push({
             name,
             version,
@@ -46,7 +61,7 @@ export function detectDependencies(files: RepoFile[]): DetectedDependency[] {
             ecosystem: "npm",
             manifestFile: file.path,
             line: lineIdx >= 0 ? lineIdx + 1 : 1,
-            usedInFiles: findPackageUsage(name, codeFiles),
+            usedInFiles: codeHits,
           });
         }
       } catch {
@@ -199,9 +214,23 @@ export function detectExternalApis(files: RepoFile[]): DetectedApiUsage[] {
     }
   };
 
-  // Generic third-party API URL detector (catches Stripe, Razorpay, SendGrid, Slack, Supabase, Shopify, etc.)
-  const GENERIC_API_URL = /https?:\/\/((?:api|graph|gateway|v\d+)\.[a-z0-9.-]+\.[a-z]{2,}|[a-z0-9-]+\.(?:supabase\.co|firebaseio\.com|razorpay\.com|sendgrid\.com|slack\.com|shopify\.com))(\/[^\s'"`)]*)?/i;
-  const IGNORE_HOSTS = new Set(["localhost", "127.0.0.1", "example.com", "schema.org", "w3.org", "osv.dev"]);
+  // Catch ANY third-party HTTP(S) API URL present in code (not just hardcoded vendors)
+  const ANY_HTTP_URL = /https?:\/\/([a-z0-9.-]+\.[a-z]{2,})(\/[^\s'"`)}\]]*)?/gi;
+  const IGNORE_HOSTS = new Set([
+    "localhost",
+    "127.0.0.1",
+    "example.com",
+    "schema.org",
+    "w3.org",
+    "osv.dev",
+    "github.com",
+    "githubusercontent.com",
+    "npmjs.org",
+    "pypi.org",
+    "mozilla.org",
+    "shields.io",
+    "cdn.tailwindcss.com",
+  ]);
 
   for (const file of files.filter((f) => f.kind === "code" || f.kind === "doc")) {
     const lines = file.content.split("\n");
@@ -215,16 +244,17 @@ export function detectExternalApis(files: RepoFile[]): DetectedApiUsage[] {
         addHit(rule.vendor, rule.category, rule.officialUrl, endpointMatch ? endpointMatch[0] : null, file, lines, i);
       }
 
-      if (!matchedKnown) {
-        const generic = line.match(GENERIC_API_URL);
-        if (generic) {
-          const host = generic[1].toLowerCase();
+      if (!matchedKnown && file.kind === "code") {
+        ANY_HTTP_URL.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = ANY_HTTP_URL.exec(line)) !== null) {
+          const host = m[1].toLowerCase();
           const rootParts = host.split(".");
           const rootDomain = rootParts.slice(-2).join(".");
-          if (!IGNORE_HOSTS.has(rootDomain) && !IGNORE_HOSTS.has(host)) {
-            const vendorName = rootParts[rootParts.length - 2].replace(/^\w/, (c) => c.toUpperCase());
-            addHit(vendorName, "External Third-Party API", `https://${rootDomain}/docs`, generic[0], file, lines, i);
-          }
+          if (IGNORE_HOSTS.has(rootDomain) || IGNORE_HOSTS.has(host)) continue;
+          const vendorRaw = rootParts[rootParts.length - 2] || host;
+          const vendorName = vendorRaw.charAt(0).toUpperCase() + vendorRaw.slice(1);
+          addHit(vendorName, "External Third-Party API", `https://${rootDomain}/docs`, m[0], file, lines, i);
         }
       }
     }

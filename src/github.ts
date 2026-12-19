@@ -39,13 +39,37 @@ function encodeBase64Utf8(str: string): string {
   return btoa(bin);
 }
 
-export async function verifyGitHubToken(token: string): Promise<{ login: string; avatar_url: string; name: string | null }> {
+export async function verifyGitHubToken(token: string): Promise<{
+  login: string;
+  avatar_url: string;
+  name: string | null;
+  email: string | null;
+}> {
   const res = await fetch(`${GH_API}/user`, { headers: ghHeaders(token) });
   if (!res.ok) {
     throw new Error(`Invalid GitHub PAT (${res.status})`);
   }
-  const data = (await res.json()) as { login: string; avatar_url: string; name: string | null };
-  return data;
+  const data = (await res.json()) as { login: string; avatar_url: string; name: string | null; email: string | null };
+  let email = data.email || null;
+
+  // If GitHub profile email is private, fetch primary verified email via /user/emails
+  if (!email) {
+    try {
+      const emRes = await fetch(`${GH_API}/user/emails`, { headers: ghHeaders(token) });
+      if (emRes.ok) {
+        const emails = (await emRes.json()) as Array<{ email: string; primary: boolean; verified: boolean }>;
+        email =
+          emails.find((e) => e.primary && e.verified)?.email ||
+          emails.find((e) => e.verified && !e.email.endsWith("users.noreply.github.com"))?.email ||
+          emails[0]?.email ||
+          null;
+      }
+    } catch {
+      // fallback to null if token lacks user:email scope
+    }
+  }
+
+  return { login: data.login, avatar_url: data.avatar_url, name: data.name, email };
 }
 
 export async function listUserRepos(token: string): Promise<GitHubRepoSummary[]> {
@@ -234,13 +258,21 @@ export async function createFixPullRequest(params: {
   }
   if (!createBranchRes.ok) {
     const errText = await createBranchRes.text();
+    if (createBranchRes.status === 404 || createBranchRes.status === 403) {
+      throw new Error(
+        `GitHub denied branch creation on ${repo} (${createBranchRes.status}). Make sure your PAT has 'repo' write access to this repository.`
+      );
+    }
     throw new Error(`Failed to create branch (${createBranchRes.status}): ${errText}`);
   }
 
-  // 3. Commit each file onto activeBranch
+  // 3. Commit each file onto activeBranch (read existing blob SHA from baseBranch to avoid new-branch propagation 404s)
   for (const file of files) {
-    const existing = await getSingleFile(repo, file.path, activeBranch, token);
-    const putRes = await fetch(`${GH_API}/repos/${repo}/contents/${encodeURIComponent(file.path).replace(/%2F/g, "/")}`, {
+    const cleanPath = file.path.replace(/^\/+/, "");
+    const existing =
+      (await getSingleFile(repo, cleanPath, activeBranch, token)) ||
+      (await getSingleFile(repo, cleanPath, baseBranch, token));
+    const putRes = await fetch(`${GH_API}/repos/${repo}/contents/${encodeURIComponent(cleanPath).replace(/%2F/g, "/")}`, {
       method: "PUT",
       headers: { ...ghHeaders(token), "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -252,7 +284,7 @@ export async function createFixPullRequest(params: {
     });
     if (!putRes.ok) {
       const errText = await putRes.text();
-      throw new Error(`Failed to commit ${file.path} (${putRes.status}): ${errText}`);
+      throw new Error(`Failed to commit ${cleanPath} (${putRes.status}): ${errText}`);
     }
   }
 

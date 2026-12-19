@@ -46,7 +46,7 @@
       </div>
       <h1 class="text-2xl font-semibold tracking-tight text-white">Connect your GitHub</h1>
       <p class="text-sm text-zinc-400 mt-1.5 leading-relaxed">
-        Enter a GitHub Personal Access Token (<span class="mono text-zinc-300">repo</span> scope) to auto-list your repos, maintain <span class="mono text-zinc-300">BREAKLINE.md</span>, and raise Fix PRs automatically.
+        Enter a GitHub Personal Access Token (<span class="mono text-zinc-300">repo</span> scope) to connect your repositories, auto-detect CVEs, breaking APIs &amp; deprecated AI models, and raise Fix PRs automatically.
       </p>
 
       <div class="mt-6 space-y-3">
@@ -82,7 +82,7 @@
     <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
       <div>
         <h2 class="text-xl font-semibold text-white">Select a repository to guard</h2>
-        <p class="text-sm text-zinc-400 mt-1">First scan bootstraps <span class="mono text-zinc-300">BREAKLINE.md</span>; subsequent scans run incrementally in seconds.</p>
+        <p class="text-sm text-zinc-400 mt-1">First scan auto-detects the tech-stack and dependencies, and subsequent scans run incrementally in seconds.</p>
       </div>
       <div class="flex items-center gap-2">
         <input id="manualRepoInput" type="text" placeholder="owner/repo or GitHub URL"
@@ -90,23 +90,6 @@
         <button onclick="scanRepo(document.getElementById('manualRepoInput').value)"
           class="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium whitespace-nowrap">
           Scan Repo
-        </button>
-      </div>
-    </div>
-
-    <!-- Quick Demo Bar -->
-    <div class="mb-6 p-3.5 rounded-lg bg-zinc-900/60 border border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-      <div class="text-xs text-zinc-400">
-        <span class="text-zinc-200 font-medium">Quick start:</span> Paste any public repo above, pick from your repos below, or try:
-      </div>
-      <div class="flex items-center gap-2">
-        <button onclick="scanRepo('Siddharthachuahan9/breakline-demo-app')"
-          class="text-xs px-3 py-1.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-300 mono">
-          Demo: breakline-demo-app →
-        </button>
-        <button onclick="scanRepo('sarthakbhardwaj27/crustdata-breakline')"
-          class="text-xs px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 mono">
-          crustdata-breakline →
         </button>
       </div>
     </div>
@@ -149,12 +132,8 @@
         </div>
 
         <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
-          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Email Alerts</div>
-          <input id="alertEmailInput" type="email" placeholder="you@company.com"
-            class="w-full px-2.5 py-1.5 rounded-md bg-zinc-950 border border-zinc-800 text-xs mono text-zinc-200 focus:border-indigo-500 focus:outline-none" />
-          <button onclick="sendDigestEmail()" class="w-full py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 font-medium">
-            Send P0/P1 Alert Email
-          </button>
+          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Auto-Email Reports & Cron</div>
+          <div id="autoEmailStatus" class="space-y-1 text-[11px] mono text-zinc-400"></div>
           <div class="pt-2 border-t border-zinc-800/80 space-y-2">
             <label class="block text-[11px] text-zinc-400">Auto-Scan Schedule (Cron)</label>
             <select id="dashCronSelect" onchange="updateActiveCron(this.value)"
@@ -208,10 +187,7 @@
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <button onclick="openManifestModal()" class="text-xs px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200">
-              View BREAKLINE.md
-            </button>
-            <button id="btnPrManifest" onclick="raiseManifestPr()" class="text-xs px-3 py-1.5 rounded-md bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 font-medium">
-              PR BREAKLINE.md
+              Agent Memory
             </button>
             <button onclick="rescanActive()" class="text-xs px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-white">
               ↻ Re-scan
@@ -219,23 +195,11 @@
           </div>
         </div>
 
-        <!-- 5 KPI CARDS -->
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <!-- 2 KPI CARDS -->
+        <div class="grid grid-cols-2 gap-3">
           <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Deps / APIs / Models</div>
-            <div id="kpiStack" class="text-xl font-semibold text-white mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">P0 / P1 Issues</div>
+            <div class="text-[11px] text-zinc-400">Issues</div>
             <div id="kpiCritical" class="text-xl font-semibold text-red-400 mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Noise Skipped</div>
-            <div id="kpiNoise" class="text-xl font-semibold text-emerald-400 mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Model Cost Savings</div>
-            <div id="kpiSavings" class="text-xl font-semibold text-indigo-400 mt-1 mono">-</div>
           </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
             <div class="text-[11px] text-zinc-400">Fix PRs Raised</div>
@@ -313,9 +277,6 @@
     }
 
     async function init() {
-      const savedEmail = localStorage.getItem("breakline_email");
-      if (savedEmail) document.getElementById("alertEmailInput").value = savedEmail;
-
       if (state.pat) {
         await verifyAndLoad(state.pat, true);
         return;
@@ -364,7 +325,11 @@
       document.getElementById("connectBtnTop").classList.add("hidden");
 
       await loadRepos();
-      showView("picker");
+      if (state.connected.length > 0) {
+        await loadOrScanRepo(state.connected[0].repo);
+      } else {
+        showView("picker");
+      }
     }
 
     function continuePublicOnly() {
@@ -375,6 +340,10 @@
     function disconnectPat() {
       state.pat = "";
       state.user = null;
+      state.repos = [];
+      state.connected = [];
+      state.selectedRepos = new Set();
+      state.report = null;
       sessionStorage.removeItem("breakline_pat");
       document.getElementById("userBadge").classList.add("hidden");
       document.getElementById("connectBtnTop").classList.remove("hidden");
@@ -467,6 +436,20 @@
       }
     }
 
+    async function saveAlertEmail() {
+      const alertEmail = document.getElementById("alertEmailInput").value.trim();
+      if (!alertEmail) return;
+      localStorage.setItem("breakline_email", alertEmail);
+      if (state.report) {
+        await fetch("/api/repos/configure", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ repo: state.report.repo, alertEmail }),
+        });
+      }
+      showToast(`Alert email saved: ${alertEmail}`);
+    }
+
     async function updateAutoPrToggle(checked) {
       if (!state.report) return;
       const res = await fetch("/api/repos/configure", {
@@ -545,7 +528,7 @@
     async function loadOrScanRepo(repo) {
       showView("dashboard");
       const [owner, name] = repo.split("/");
-      const res = await fetch(`/api/scans/${owner}/${name}`);
+      const res = await fetch(`/api/scans/${owner}/${name}`, { headers: authHeaders() });
       if (res.ok) {
         state.report = await res.json();
         renderDashboard();
@@ -591,10 +574,10 @@
       document.getElementById("activeRepoTitle").textContent = r.repo;
       const modeBadge = document.getElementById("scanModeBadge");
       if (r.scanMode === "incremental_manifest") {
-        modeBadge.textContent = "Incremental Fast Scan (BREAKLINE.md)";
+        modeBadge.textContent = "Incremental Fast Scan (Agent Memory)";
         modeBadge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 mono";
       } else {
-        modeBadge.textContent = "Bootstrap Full Scan (no BREAKLINE.md yet)";
+        modeBadge.textContent = "Bootstrap Full Scan (Memory Saved)";
         modeBadge.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 mono";
       }
 
@@ -606,20 +589,22 @@
       const autoPrEl = document.getElementById("dashAutoPrToggle");
       if (autoPrEl) autoPrEl.checked = r.autoPrOnCron !== false;
 
-      const btnManifest = document.getElementById("btnPrManifest");
-      if (r.breaklineMdPrUrl) {
-        btnManifest.textContent = "Open BREAKLINE.md PR ↗";
-        btnManifest.onclick = () => window.open(r.breaklineMdPrUrl, "_blank");
-      } else {
-        btnManifest.textContent = r.hasBreaklineMd ? "Update BREAKLINE.md PR" : "PR BREAKLINE.md";
-        btnManifest.onclick = raiseManifestPr;
-      }
-
-      document.getElementById("kpiStack").textContent = `${r.summary.dependenciesDetected} / ${r.summary.apisDetected} / ${r.summary.modelsDetected}`;
-      document.getElementById("kpiCritical").textContent = `${r.summary.p0Count} P0 · ${r.summary.p1Count} P1`;
-      document.getElementById("kpiNoise").textContent = `${r.summary.noiseSkippedPct}%`;
-      document.getElementById("kpiSavings").textContent = r.summary.estimatedModelSavingsPct ? `~${r.summary.estimatedModelSavingsPct}%` : "—";
+      document.getElementById("kpiCritical").textContent = `${r.summary.p0Count} P0 · ${r.summary.p1Count} P1 · ${r.summary.p2Count} P2`;
       document.getElementById("kpiPrs").textContent = `${r.summary.prsCreated}`;
+
+      const emailBox = document.getElementById("autoEmailStatus");
+      if (emailBox) {
+        const logs = r.autoEmailLogs || [];
+        emailBox.innerHTML = logs.length
+          ? logs
+              .map((l) =>
+                l.delivered
+                  ? `<div class="text-emerald-400">✓ ${esc(l.label)} (${l.count}) emailed</div>`
+                  : `<div class="text-amber-300" title="${esc(l.error || "")}">! ${esc(l.label)}: ${esc(l.error || "unverified email")}</div>`
+              )
+              .join("")
+          : `<div class="text-zinc-500">Auto-emails separate reports for Security, API & Model issues on every scan.</div>`;
+      }
 
       document.getElementById("scanStepsList").innerHTML = r.steps
         .map((s) => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${esc(s)}</span></li>`)
@@ -710,11 +695,18 @@
                  <span class="text-[11px] text-amber-300/80">${esc(f.fixPlan.skipPrReason || "Needs Human Review")}</span>`;
 
           const auditBox = f.actions.aiImpactAudit
-            ? `<div class="mt-3 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-200">
-                <span class="font-semibold mono">AI Cross-File Audit (${esc(f.actions.aiImpactAudit.verdict)}):</span>
-                ${esc(f.actions.aiImpactAudit.summary)}
-                <span class="text-emerald-400/80 mono block mt-0.5">Checked ${f.actions.aiImpactAudit.checkedFiles.length} files via ${esc(f.actions.aiImpactAudit.modelUsed)}</span>
-              </div>`
+            ? (() => {
+                const blocked = f.actions.aiImpactAudit.verdict === "BLOCK_AUTO_PR";
+                const boxCls = blocked
+                  ? "bg-red-500/10 border-red-500/30 text-red-200"
+                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-200";
+                const subCls = blocked ? "text-red-400/80" : "text-emerald-400/80";
+                return `<div class="mt-3 p-2.5 rounded-lg border text-[11px] ${boxCls}">
+                  <span class="font-semibold mono">AI Cross-File Audit (${esc(f.actions.aiImpactAudit.verdict)}):</span>
+                  ${esc(f.actions.aiImpactAudit.summary)}
+                  <span class="${subCls} mono block mt-0.5">Checked ${f.actions.aiImpactAudit.checkedFiles.length} files via ${esc(f.actions.aiImpactAudit.modelUsed)}</span>
+                </div>`;
+              })()
             : "";
 
           return `
@@ -744,9 +736,6 @@
               <div class="mt-3.5 pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-2 flex-wrap">${prControl}</div>
                 <div class="flex items-center gap-2">
-                  <button onclick="sendFindingEmail('${esc(f.id)}', this)" class="text-xs px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300">
-                    ${f.actions.emailSentAt ? "Email Sent ✓" : "Send Email Alert"}
-                  </button>
                   <button onclick="copyText(${JSON.stringify(f.fixPlan.diffPreview)})" class="text-xs px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300">
                     Copy Diff
                   </button>
@@ -767,6 +756,17 @@
           body: JSON.stringify({ repo: state.report.repo, findingId, allowAiRewrite }),
         });
         const data = await res.json();
+        if (res.status === 409 && data.audit) {
+          const f = state.report.findings.find((x) => x.id === findingId);
+          if (f) {
+            f.actions.aiImpactAudit = data.audit;
+            f.fixPlan.safeForAutoPr = false;
+            f.fixPlan.skipPrReason = `Blocked by AI Cross-File Audit: ${data.audit.summary}`;
+          }
+          renderDashboard();
+          showToast("AI Cross-File Audit protected your repo — bad PR blocked!");
+          return;
+        }
         if (!res.ok) throw new Error(data.error || "Failed to create PR");
         const f = state.report.findings.find((x) => x.id === findingId);
         if (f) {
