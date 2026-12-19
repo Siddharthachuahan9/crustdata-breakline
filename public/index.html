@@ -222,23 +222,11 @@
           </div>
         </div>
 
-        <!-- 5 KPI CARDS -->
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <!-- 2 KPI CARDS -->
+        <div class="grid grid-cols-2 gap-3">
           <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Deps / APIs / Models</div>
-            <div id="kpiStack" class="text-xl font-semibold text-white mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">P0 / P1 Issues</div>
+            <div class="text-[11px] text-zinc-400">Issues</div>
             <div id="kpiCritical" class="text-xl font-semibold text-red-400 mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Noise Skipped</div>
-            <div id="kpiNoise" class="text-xl font-semibold text-emerald-400 mt-1 mono">-</div>
-          </div>
-          <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
-            <div class="text-[11px] text-zinc-400">Model Cost Savings</div>
-            <div id="kpiSavings" class="text-xl font-semibold text-indigo-400 mt-1 mono">-</div>
           </div>
           <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-3.5">
             <div class="text-[11px] text-zinc-400">Fix PRs Raised</div>
@@ -632,10 +620,7 @@
         btnManifest.onclick = raiseManifestPr;
       }
 
-      document.getElementById("kpiStack").textContent = `${r.summary.dependenciesDetected} / ${r.summary.apisDetected} / ${r.summary.modelsDetected}`;
-      document.getElementById("kpiCritical").textContent = `${r.summary.p0Count} P0 · ${r.summary.p1Count} P1`;
-      document.getElementById("kpiNoise").textContent = `${r.summary.noiseSkippedPct}%`;
-      document.getElementById("kpiSavings").textContent = r.summary.estimatedModelSavingsPct ? `~${r.summary.estimatedModelSavingsPct}%` : "—";
+      document.getElementById("kpiCritical").textContent = `${r.summary.p0Count} P0 · ${r.summary.p1Count} P1 · ${r.summary.p2Count} P2`;
       document.getElementById("kpiPrs").textContent = `${r.summary.prsCreated}`;
 
       document.getElementById("scanStepsList").innerHTML = r.steps
