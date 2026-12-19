@@ -727,11 +727,18 @@
                  <span class="text-[11px] text-amber-300/80">${esc(f.fixPlan.skipPrReason || "Needs Human Review")}</span>`;
 
           const auditBox = f.actions.aiImpactAudit
-            ? `<div class="mt-3 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-200">
-                <span class="font-semibold mono">AI Cross-File Audit (${esc(f.actions.aiImpactAudit.verdict)}):</span>
-                ${esc(f.actions.aiImpactAudit.summary)}
-                <span class="text-emerald-400/80 mono block mt-0.5">Checked ${f.actions.aiImpactAudit.checkedFiles.length} files via ${esc(f.actions.aiImpactAudit.modelUsed)}</span>
-              </div>`
+            ? (() => {
+                const blocked = f.actions.aiImpactAudit.verdict === "BLOCK_AUTO_PR";
+                const boxCls = blocked
+                  ? "bg-red-500/10 border-red-500/30 text-red-200"
+                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-200";
+                const subCls = blocked ? "text-red-400/80" : "text-emerald-400/80";
+                return `<div class="mt-3 p-2.5 rounded-lg border text-[11px] ${boxCls}">
+                  <span class="font-semibold mono">AI Cross-File Audit (${esc(f.actions.aiImpactAudit.verdict)}):</span>
+                  ${esc(f.actions.aiImpactAudit.summary)}
+                  <span class="${subCls} mono block mt-0.5">Checked ${f.actions.aiImpactAudit.checkedFiles.length} files via ${esc(f.actions.aiImpactAudit.modelUsed)}</span>
+                </div>`;
+              })()
             : "";
 
           return `
@@ -784,6 +791,17 @@
           body: JSON.stringify({ repo: state.report.repo, findingId, allowAiRewrite }),
         });
         const data = await res.json();
+        if (res.status === 409 && data.audit) {
+          const f = state.report.findings.find((x) => x.id === findingId);
+          if (f) {
+            f.actions.aiImpactAudit = data.audit;
+            f.fixPlan.safeForAutoPr = false;
+            f.fixPlan.skipPrReason = `Blocked by AI Cross-File Audit: ${data.audit.summary}`;
+          }
+          renderDashboard();
+          showToast("AI Cross-File Audit protected your repo — bad PR blocked!");
+          return;
+        }
         if (!res.ok) throw new Error(data.error || "Failed to create PR");
         const f = state.report.findings.find((x) => x.id === findingId);
         if (f) {

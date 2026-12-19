@@ -31,14 +31,29 @@ export function detectDependencies(files: RepoFile[]): DetectedDependency[] {
     if (base === "package.json") {
       try {
         const pkg = JSON.parse(file.content) as {
+          scripts?: Record<string, string>;
           dependencies?: Record<string, string>;
           devDependencies?: Record<string, string>;
         };
         const all = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+        const scripts = pkg.scripts || {};
         for (const [name, rawSpec] of Object.entries(all)) {
           const version = cleanVersion(rawSpec);
           if (!version || version === "*" || version === "latest") continue;
           const lineIdx = lines.findIndex((l) => l.includes(`"${name}"`));
+          const codeHits = findPackageUsage(name, codeFiles);
+          // Also check package.json scripts for CLI tools (e.g. gh-pages, vite, wrangler, eslint)
+          const cliBase = name.includes("/") ? name.split("/").pop() || name : name;
+          for (const [scriptName, scriptCmd] of Object.entries(scripts)) {
+            if (scriptCmd.includes(cliBase)) {
+              const sLine = lines.findIndex((l) => l.includes(`"${scriptName}"`));
+              codeHits.push({
+                file: file.path,
+                line: sLine >= 0 ? sLine + 1 : 1,
+                snippet: `scripts.${scriptName}: "${scriptCmd}"`,
+              });
+            }
+          }
           deps.push({
             name,
             version,
@@ -46,7 +61,7 @@ export function detectDependencies(files: RepoFile[]): DetectedDependency[] {
             ecosystem: "npm",
             manifestFile: file.path,
             line: lineIdx >= 0 ? lineIdx + 1 : 1,
-            usedInFiles: findPackageUsage(name, codeFiles),
+            usedInFiles: codeHits,
           });
         }
       } catch {
