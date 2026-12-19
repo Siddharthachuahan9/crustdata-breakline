@@ -15,7 +15,7 @@ binding = "BREAKLINE_KV"
 id = "ea45f3a51952446a98ae83f9e2a7a416"
 
 [vars]
-ALERT_FROM_EMAIL = "alerts@tracelens.site"
+ALERT_FROM_EMAIL = "alerts@support.linkzy.fun"
 ALERT_TO_EMAIL = "siddharthachauhan304@gmail.com"
 
 # Omitting destination_address allows sending to ANY verified email configured in the dashboard

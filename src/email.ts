@@ -20,36 +20,32 @@ async function deliverRawEmail(params: {
   const { env, from, to, subject, bodyText } = params;
   let lastError = "No email provider configured.";
 
-  // 1. Native Cloudflare Email Routing binding (env.SEND_EMAIL)
+  // 1. Native Cloudflare Email Sending (Beta) — sends to ANY external email from configured domain (support.linkzy.fun)
   if (env.SEND_EMAIL) {
     try {
-      const msg = createMimeMessage();
-      msg.setSender({ name: "Breakline Alerts", addr: from });
-      msg.setRecipient(to);
-      msg.setSubject(subject);
-      msg.addMessage({ contentType: "text/plain", data: bodyText });
-
-      const { EmailMessage } = await import("cloudflare:email");
-      const cfMsg = new EmailMessage(from, to, msg.asRaw());
-      await env.SEND_EMAIL.send(cfMsg);
+      await env.SEND_EMAIL.send({
+        from,
+        to,
+        subject,
+        text: bodyText,
+      });
       return { delivered: true, mode: "cloudflare_email", to, subject, previewText: bodyText };
-    } catch (err) {
-      // If user's GitHub email isn't verified in Cloudflare Email Routing, fall back to verified account email so live demo always delivers
-      if (env.ALERT_TO_EMAIL && env.ALERT_TO_EMAIL.toLowerCase() !== to.toLowerCase() && !env.RESEND_API_KEY) {
-        try {
-          const fbMsg = createMimeMessage();
-          fbMsg.setSender({ name: "Breakline Alerts", addr: from });
-          fbMsg.setRecipient(env.ALERT_TO_EMAIL);
-          fbMsg.setSubject(subject);
-          fbMsg.addMessage({ contentType: "text/plain", data: `[Intended GitHub recipient: ${to}]\n\n${bodyText}` });
-          const { EmailMessage } = await import("cloudflare:email");
-          await env.SEND_EMAIL.send(new EmailMessage(from, env.ALERT_TO_EMAIL, fbMsg.asRaw()));
-          return { delivered: true, mode: "cloudflare_email", to: env.ALERT_TO_EMAIL, subject, previewText: bodyText };
-        } catch {
-          // keep original error
-        }
+    } catch (firstErr) {
+      // Fallback to legacy EmailMessage MIME format if needed
+      try {
+        const msg = createMimeMessage();
+        msg.setSender({ name: "Breakline Alerts", addr: from });
+        msg.setRecipient(to);
+        msg.setSubject(subject);
+        msg.addMessage({ contentType: "text/plain", data: bodyText });
+
+        const { EmailMessage } = await import("cloudflare:email");
+        const cfMsg = new EmailMessage(from, to, msg.asRaw());
+        await env.SEND_EMAIL.send(cfMsg);
+        return { delivered: true, mode: "cloudflare_email", to, subject, previewText: bodyText };
+      } catch (err) {
+        lastError = `Cloudflare SEND_EMAIL: ${firstErr instanceof Error ? firstErr.message : String(firstErr)} | MIME: ${err instanceof Error ? err.message : String(err)}`;
       }
-      lastError = `Cloudflare SEND_EMAIL: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
@@ -144,7 +140,7 @@ export async function sendAutomaticCategoryEmails(params: {
 }): Promise<ScanReport["autoEmailLogs"]> {
   const { env, report, toEmail } = params;
   const target = toEmail?.trim() || env.ALERT_TO_EMAIL || "siddharthachauhan304@gmail.com";
-  const from = env.ALERT_FROM_EMAIL || "alerts@tracelens.site";
+  const from = env.ALERT_FROM_EMAIL || "alerts@support.linkzy.fun";
 
   const categories: Array<{
     key: "security_cve" | "api_breaking" | "model_deprecation";
@@ -196,7 +192,7 @@ export async function sendBreaklineEmailAlert(params: {
 }): Promise<EmailSendResult> {
   const { env, report, finding, toEmail } = params;
   const target = toEmail?.trim() || env.ALERT_TO_EMAIL || "siddharthachauhan304@gmail.com";
-  const from = env.ALERT_FROM_EMAIL || "alerts@tracelens.site";
+  const from = env.ALERT_FROM_EMAIL || "alerts@support.linkzy.fun";
 
   const items = finding ? [finding] : report.findings.filter((f) => f.severity === "P0" || f.severity === "P1");
   const subject = finding
