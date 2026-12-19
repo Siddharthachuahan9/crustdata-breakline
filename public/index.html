@@ -46,7 +46,7 @@
       </div>
       <h1 class="text-2xl font-semibold tracking-tight text-white">Connect your GitHub</h1>
       <p class="text-sm text-zinc-400 mt-1.5 leading-relaxed">
-        Enter a GitHub Personal Access Token (<span class="mono text-zinc-300">repo</span> scope) to auto-list your repos, maintain <span class="mono text-zinc-300">BREAKLINE.md</span>, and raise Fix PRs automatically.
+        Enter a GitHub Personal Access Token (<span class="mono text-zinc-300">repo</span> scope) to connect your repositories, auto-detect CVEs, breaking APIs &amp; deprecated AI models, and raise Fix PRs automatically.
       </p>
 
       <div class="mt-6 space-y-3">
@@ -82,7 +82,7 @@
     <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
       <div>
         <h2 class="text-xl font-semibold text-white">Select a repository to guard</h2>
-        <p class="text-sm text-zinc-400 mt-1">First scan bootstraps <span class="mono text-zinc-300">BREAKLINE.md</span>; subsequent scans run incrementally in seconds.</p>
+        <p class="text-sm text-zinc-400 mt-1">First scan auto-detects the tech-stack and dependencies, and subsequent scans run incrementally in seconds.</p>
       </div>
       <div class="flex items-center gap-2">
         <input id="manualRepoInput" type="text" placeholder="owner/repo or GitHub URL"
@@ -90,23 +90,6 @@
         <button onclick="scanRepo(document.getElementById('manualRepoInput').value)"
           class="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-sm font-medium whitespace-nowrap">
           Scan Repo
-        </button>
-      </div>
-    </div>
-
-    <!-- Quick Demo Bar -->
-    <div class="mb-6 p-3.5 rounded-lg bg-zinc-900/60 border border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-      <div class="text-xs text-zinc-400">
-        <span class="text-zinc-200 font-medium">Quick start:</span> Paste any public repo above, pick from your repos below, or try:
-      </div>
-      <div class="flex items-center gap-2">
-        <button onclick="scanRepo('Siddharthachuahan9/breakline-demo-app')"
-          class="text-xs px-3 py-1.5 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-300 mono">
-          Demo: breakline-demo-app →
-        </button>
-        <button onclick="scanRepo('sarthakbhardwaj27/crustdata-breakline')"
-          class="text-xs px-3 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-300 mono">
-          crustdata-breakline →
         </button>
       </div>
     </div>
@@ -342,7 +325,11 @@
       document.getElementById("connectBtnTop").classList.add("hidden");
 
       await loadRepos();
-      showView("picker");
+      if (state.connected.length > 0) {
+        await loadOrScanRepo(state.connected[0].repo);
+      } else {
+        showView("picker");
+      }
     }
 
     function continuePublicOnly() {
