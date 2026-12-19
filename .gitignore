@@ -11,6 +11,7 @@
 
 # Dependencies & build output
 node_modules/
+.wrangler/
 dist/
 build/
 .next/

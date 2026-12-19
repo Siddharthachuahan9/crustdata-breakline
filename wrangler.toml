@@ -1,0 +1,19 @@
+name = "breakline"
+main = "src/index.ts"
+compatibility_date = "2025-02-14"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[ai]
+binding = "AI"
+
+[[kv_namespaces]]
+binding = "BREAKLINE_KV"
+id = "ea45f3a51952446a98ae83f9e2a7a416"
+
+# Hourly dispatcher checks each repo's configured schedule (1h, 6h, 24h, 7d, or off)
+[triggers]
+crons = ["0 * * * *"]
