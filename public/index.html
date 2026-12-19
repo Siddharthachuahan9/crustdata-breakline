@@ -149,9 +149,12 @@
         </div>
 
         <div class="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
-          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Email Alerts</div>
-          <input id="alertEmailInput" type="email" placeholder="you@company.com"
-            class="w-full px-2.5 py-1.5 rounded-md bg-zinc-950 border border-zinc-800 text-xs mono text-zinc-200 focus:border-indigo-500 focus:outline-none" />
+          <div class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Email Alerts & Cron</div>
+          <div class="flex items-center gap-1.5">
+            <input id="alertEmailInput" type="email" placeholder="you@company.com"
+              class="w-full px-2.5 py-1.5 rounded-md bg-zinc-950 border border-zinc-800 text-xs mono text-zinc-200 focus:border-indigo-500 focus:outline-none" />
+            <button onclick="saveAlertEmail()" class="px-2.5 py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-[11px] text-zinc-200 shrink-0">Save</button>
+          </div>
           <button onclick="sendDigestEmail()" class="w-full py-1.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 font-medium">
             Send P0/P1 Alert Email
           </button>
@@ -465,6 +468,20 @@
         state.report.scheduleHours = intervalHours;
         showToast(`Cron schedule updated: ${intervalHours ? "Every " + intervalHours + "h" : "Manual Only"}`);
       }
+    }
+
+    async function saveAlertEmail() {
+      const alertEmail = document.getElementById("alertEmailInput").value.trim();
+      if (!alertEmail) return;
+      localStorage.setItem("breakline_email", alertEmail);
+      if (state.report) {
+        await fetch("/api/repos/configure", {
+          method: "POST",
+          headers: authHeaders(),
+          body: JSON.stringify({ repo: state.report.repo, alertEmail }),
+        });
+      }
+      showToast(`Alert email saved: ${alertEmail}`);
     }
 
     async function updateAutoPrToggle(checked) {

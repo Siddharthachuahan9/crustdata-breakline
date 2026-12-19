@@ -329,9 +329,11 @@ app.post("/api/repos/configure", async (c) => {
       repo?: string;
       intervalHours?: number;
       autoPrOnCron?: boolean;
+      alertEmail?: string;
     };
     const interval = typeof body.intervalHours === "number" ? body.intervalHours : 6;
     const autoPrOnCron = typeof body.autoPrOnCron === "boolean" ? body.autoPrOnCron : true;
+    const alertEmail = body.alertEmail?.trim() || undefined;
     const connected = ((await c.env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
 
     if (body.repos && Array.isArray(body.repos)) {
@@ -339,9 +341,9 @@ app.post("/api/repos/configure", async (c) => {
       const merged = Array.from(new Set([...normalized, ...connected])).slice(0, 25);
       await c.env.BREAKLINE_KV.put("repos:connected", JSON.stringify(merged));
       for (const r of normalized) {
-        await c.env.BREAKLINE_KV.put(`schedule:${r}`, JSON.stringify({ repo: r, intervalHours: interval, autoPrOnCron }));
+        await c.env.BREAKLINE_KV.put(`schedule:${r}`, JSON.stringify({ repo: r, intervalHours: interval, autoPrOnCron, alertEmail }));
       }
-      return c.json({ ok: true, connected: merged, intervalHours: interval, autoPrOnCron });
+      return c.json({ ok: true, connected: merged, intervalHours: interval, autoPrOnCron, alertEmail });
     }
 
     if (body.repo) {
@@ -349,12 +351,14 @@ app.post("/api/repos/configure", async (c) => {
       const prev = (await c.env.BREAKLINE_KV.get(`schedule:${r}`, "json").catch(() => null)) as {
         intervalHours?: number;
         autoPrOnCron?: boolean;
+        alertEmail?: string;
         lastRunAt?: string;
       } | null;
       const next = {
         repo: r,
         intervalHours: typeof body.intervalHours === "number" ? body.intervalHours : (prev?.intervalHours ?? 6),
         autoPrOnCron: typeof body.autoPrOnCron === "boolean" ? body.autoPrOnCron : (prev?.autoPrOnCron ?? true),
+        alertEmail: alertEmail !== undefined ? alertEmail : prev?.alertEmail,
         lastRunAt: prev?.lastRunAt,
       };
       await c.env.BREAKLINE_KV.put(`schedule:${r}`, JSON.stringify(next));
@@ -680,6 +684,7 @@ export default {
         const sched = (await env.BREAKLINE_KV.get(`schedule:${repo}`, "json").catch(() => null)) as {
           intervalHours?: number;
           autoPrOnCron?: boolean;
+          alertEmail?: string;
           lastRunAt?: string;
         } | null;
         const intervalHours = sched?.intervalHours ?? 6;
@@ -695,10 +700,16 @@ export default {
         });
         await env.BREAKLINE_KV.put(
           `schedule:${repo}`,
-          JSON.stringify({ repo, intervalHours, autoPrOnCron: sched?.autoPrOnCron ?? true, lastRunAt: new Date(now).toISOString() })
+          JSON.stringify({
+            repo,
+            intervalHours,
+            autoPrOnCron: sched?.autoPrOnCron ?? true,
+            alertEmail: sched?.alertEmail,
+            lastRunAt: new Date(now).toISOString(),
+          })
         );
         if (report.summary.p0Count > 0) {
-          await sendBreaklineEmailAlert({ env, report });
+          await sendBreaklineEmailAlert({ env, report, toEmail: sched?.alertEmail });
         }
       } catch {
         // continue to next repo

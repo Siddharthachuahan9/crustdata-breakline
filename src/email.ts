@@ -36,6 +36,8 @@ export async function sendBreaklineEmailAlert(params: {
   ];
   const previewText = bodyLines.join("\n");
 
+  let lastError = "No SEND_EMAIL binding or RESEND_API_KEY configured yet.";
+
   // 1. Native Cloudflare Email Routing binding (env.SEND_EMAIL)
   if (env.SEND_EMAIL) {
     try {
@@ -50,8 +52,8 @@ export async function sendBreaklineEmailAlert(params: {
       const cfMsg = new EmailMessage(from, target, msg.asRaw());
       await env.SEND_EMAIL.send(cfMsg);
       return { delivered: true, mode: "cloudflare_email", to: target, subject, previewText };
-    } catch {
-      // fall through to Resend or preview
+    } catch (err) {
+      lastError = `Cloudflare SEND_EMAIL error: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
@@ -74,11 +76,12 @@ export async function sendBreaklineEmailAlert(params: {
       if (res.ok) {
         return { delivered: true, mode: "resend", to: target, subject, previewText };
       }
-    } catch {
-      // fall through to preview
+      lastError = `Resend HTTP ${res.status}: ${await res.text()}`;
+    } catch (err) {
+      lastError = `Resend error: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
   // 3. Clean preview mode so UI always succeeds cleanly even before email DNS is bound
-  return { delivered: false, mode: "preview", to: target, subject, previewText };
+  return { delivered: false, mode: "preview", to: target, subject, previewText: `[Email Preview — ${lastError}]\n\n${previewText}` };
 }

@@ -105,7 +105,7 @@ export async function crawlOfficialChangelogs(
   env: Env,
   ghToken?: string
 ): Promise<CrawledSource[]> {
-  const uniqueVendors = apis.slice(0, 5);
+  const uniqueVendors = apis.slice(0, 15);
 
   return Promise.all(
     uniqueVendors.map(async (api): Promise<CrawledSource> => {

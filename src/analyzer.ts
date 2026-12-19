@@ -318,9 +318,9 @@ export async function analyzeApiChanges(params: {
     }
   }
 
-  // 2. Cloudflare Workers AI (@cf/openai/gpt-oss-120b) changelog reasoning pass
+  // 2. Cloudflare Workers AI (@cf/openai/gpt-oss-120b) changelog reasoning pass across ALL crawled APIs
   if (crawled.length > 0 && apis.length > 0) {
-    const topCrawled = crawled.slice(0, 3);
+    const topCrawled = crawled.slice(0, 12);
     const apiContext = topCrawled
       .map((c) => {
         const usage = apis.find((a) => a.vendor === c.vendor);
@@ -328,7 +328,7 @@ export async function analyzeApiChanges(params: {
           .slice(0, 3)
           .map((m) => `  ${m.file}:${m.line} -> ${m.snippet}`)
           .join("\n");
-        return `VENDOR: ${c.vendor}\nURL: ${c.officialUrl}\nREPO USAGE:\n${snippets}\nCHANGELOG EXCERPT:\n${c.content.slice(0, 1600)}`;
+        return `VENDOR: ${c.vendor}\nURL: ${c.officialUrl}\nREPO USAGE:\n${snippets}\nCHANGELOG EXCERPT:\n${c.content.slice(0, 900)}`;
       })
       .join("\n\n===\n\n");
 

@@ -14,6 +14,14 @@ binding = "AI"
 binding = "BREAKLINE_KV"
 id = "ea45f3a51952446a98ae83f9e2a7a416"
 
+[vars]
+ALERT_FROM_EMAIL = "alerts@tracelens.site"
+ALERT_TO_EMAIL = "siddharthachauhan304@gmail.com"
+
+# Omitting destination_address allows sending to ANY verified email configured in the dashboard
+[[send_email]]
+name = "SEND_EMAIL"
+
 # Hourly dispatcher checks each repo's configured schedule (1h, 6h, 24h, 7d, or off)
 [triggers]
 crons = ["0 * * * *"]
