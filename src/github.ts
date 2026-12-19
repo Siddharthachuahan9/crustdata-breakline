@@ -234,13 +234,21 @@ export async function createFixPullRequest(params: {
   }
   if (!createBranchRes.ok) {
     const errText = await createBranchRes.text();
+    if (createBranchRes.status === 404 || createBranchRes.status === 403) {
+      throw new Error(
+        `GitHub denied branch creation on ${repo} (${createBranchRes.status}). Make sure your PAT has 'repo' write access to this repository.`
+      );
+    }
     throw new Error(`Failed to create branch (${createBranchRes.status}): ${errText}`);
   }
 
-  // 3. Commit each file onto activeBranch
+  // 3. Commit each file onto activeBranch (read existing blob SHA from baseBranch to avoid new-branch propagation 404s)
   for (const file of files) {
-    const existing = await getSingleFile(repo, file.path, activeBranch, token);
-    const putRes = await fetch(`${GH_API}/repos/${repo}/contents/${encodeURIComponent(file.path).replace(/%2F/g, "/")}`, {
+    const cleanPath = file.path.replace(/^\/+/, "");
+    const existing =
+      (await getSingleFile(repo, cleanPath, activeBranch, token)) ||
+      (await getSingleFile(repo, cleanPath, baseBranch, token));
+    const putRes = await fetch(`${GH_API}/repos/${repo}/contents/${encodeURIComponent(cleanPath).replace(/%2F/g, "/")}`, {
       method: "PUT",
       headers: { ...ghHeaders(token), "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -252,7 +260,7 @@ export async function createFixPullRequest(params: {
     });
     if (!putRes.ok) {
       const errText = await putRes.text();
-      throw new Error(`Failed to commit ${file.path} (${putRes.status}): ${errText}`);
+      throw new Error(`Failed to commit ${cleanPath} (${putRes.status}): ${errText}`);
     }
   }
 

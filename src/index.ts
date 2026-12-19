@@ -256,8 +256,10 @@ async function runRepositoryScan(params: {
     findings: allFindings,
   };
 
-  // Persist scan + connected repo in KV
-  await env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
+  // Persist scan + connected repo in KV (both exact & lowercase keys to prevent case-mismatch 404s)
+  const reportJson = JSON.stringify(report);
+  await env.BREAKLINE_KV.put(`scan:${repo}`, reportJson);
+  await env.BREAKLINE_KV.put(`scan:${repo.toLowerCase()}`, reportJson);
   const connected = ((await env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
   if (!connected.includes(repo)) {
     connected.unshift(repo);
@@ -420,12 +422,14 @@ app.post("/api/action/pr", async (c) => {
     if (!body.repo || !body.findingId) return c.json({ error: "Missing repo or findingId" }, 400);
 
     const repo = normalizeRepo(body.repo);
-    const report = (await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json")) as ScanReport | null;
-    if (!report) return c.json({ error: "Run a scan first." }, 404);
+    const report =
+      ((await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json")) as ScanReport | null) ||
+      ((await c.env.BREAKLINE_KV.get(`scan:${repo.toLowerCase()}`, "json")) as ScanReport | null);
+    if (!report) return c.json({ error: `No saved scan found for ${repo}. Click Re-scan first.` }, 404);
 
     const finding = report.findings.find((f) => f.id === body.findingId);
-    if (!finding) return c.json({ error: "Finding not found." }, 404);
-    const targetFile = finding.fixPlan.targetFile || finding.codeMatches[0]?.file;
+    if (!finding) return c.json({ error: `Finding ${body.findingId} not found in latest scan. Click Re-scan and retry.` }, 404);
+    const targetFile = (finding.fixPlan.targetFile || finding.codeMatches[0]?.file || finding.staleDocMatches[0]?.file || "").replace(/^\/+/, "");
     if (!targetFile) {
       return c.json({ error: "No target file identified for this finding." }, 400);
     }
@@ -469,15 +473,44 @@ app.post("/api/action/pr", async (c) => {
     const audit = await reviewPatchRippleImpact({ env: c.env, finding, repoFiles });
     finding.actions.aiImpactAudit = audit;
 
-    if (audit.verdict === "BLOCK_AUTO_PR" && !isDraftRewrite) {
-      finding.fixPlan.safeForAutoPr = false;
-      finding.fixPlan.skipPrReason = `AI Cross-File Audit blocked PR: ${audit.summary}`;
-      await c.env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
-      return c.json({ error: `Blocked by AI Cross-File Audit: ${audit.summary}`, audit }, 409);
+    let openAsDraft = isDraftRewrite;
+    if (audit.verdict === "BLOCK_AUTO_PR") {
+      // Instead of failing, automatically pivot to AI-rewritten fix + Draft PR for human review
+      openAsDraft = true;
+      const fallbackFinding: Finding = {
+        ...finding,
+        reason: `${finding.reason} Note: AI Cross-File Audit warned: ${audit.summary} — upgrade/fix safely instead of breaking dependent scripts/code.`,
+        fixPlan:
+          finding.fixPlan.actionType === "remove_unused_dep" && finding.cveDetails?.fixedVersion
+            ? {
+                ...finding.fixPlan,
+                actionType: "upgrade_dep",
+                diffPreview: `- ${finding.cveDetails.packageName}@${finding.cveDetails.currentVersion}\n+ ${finding.cveDetails.packageName}@${finding.cveDetails.fixedVersion} (upgraded instead of removed — ${audit.summary})`,
+              }
+            : finding.fixPlan,
+      };
+      const upgraded =
+        fallbackFinding.fixPlan.actionType === "upgrade_dep"
+          ? applyFilePatch(currentFile.content, fallbackFinding)
+          : currentFile.content;
+      if (upgraded !== currentFile.content) {
+        patchedContent = upgraded;
+        rewriteModel = "safe-upgrade-fallback";
+      } else {
+        const rw = await generateAiFileRewrite({
+          env: c.env,
+          finding: fallbackFinding,
+          targetFile,
+          currentContent: currentFile.content,
+        });
+        patchedContent = rw.patchedContent;
+        rewriteModel = rw.modelUsed;
+      }
     }
 
+    // Always include BREAKLINE.md at the target repo root so subsequent scans are incremental
     const prFiles: Array<{ path: string; content: string }> = [{ path: targetFile, content: patchedContent }];
-    if (report.hasBreaklineMd && report.breaklineMdPreview) {
+    if (report.breaklineMdPreview) {
       prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
     }
 
@@ -487,10 +520,10 @@ app.post("/api/action/pr", async (c) => {
       token,
       branchName: `breakline/${finding.id}`,
       commitMessage: `fix(breakline): ${finding.title.slice(0, 68)}`,
-      prTitle: `${isDraftRewrite ? "[Breakline Draft] " : `[Breakline ${finding.severity}] `}${finding.title}`,
-      draft: isDraftRewrite,
+      prTitle: `${openAsDraft ? "[Breakline Draft] " : `[Breakline ${finding.severity}] `}${finding.title}`,
+      draft: openAsDraft,
       prBody: [
-        `## ${isDraftRewrite ? "AI-Generated Migration Draft PR by Breakline" : "Automated Fix by Breakline"}`,
+        `## ${openAsDraft ? "AI-Reviewed Draft PR by Breakline (Needs Human Review)" : "Automated Fix by Breakline"}`,
         "",
         `- **Severity:** \`${finding.severity}\``,
         `- **Category:** \`${finding.category}\``,
