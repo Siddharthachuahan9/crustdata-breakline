@@ -366,6 +366,10 @@
     function disconnectPat() {
       state.pat = "";
       state.user = null;
+      state.repos = [];
+      state.connected = [];
+      state.selectedRepos = new Set();
+      state.report = null;
       sessionStorage.removeItem("breakline_pat");
       document.getElementById("userBadge").classList.add("hidden");
       document.getElementById("connectBtnTop").classList.remove("hidden");
@@ -550,7 +554,7 @@
     async function loadOrScanRepo(repo) {
       showView("dashboard");
       const [owner, name] = repo.split("/");
-      const res = await fetch(`/api/scans/${owner}/${name}`);
+      const res = await fetch(`/api/scans/${owner}/${name}`, { headers: authHeaders() });
       if (res.ok) {
         state.report = await res.json();
         renderDashboard();

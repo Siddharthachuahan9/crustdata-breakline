@@ -31,6 +31,43 @@ function resolveGitHubToken(c: { req: { header: (name: string) => string | undef
   return c.req.header("X-GitHub-Token")?.trim() || c.env.GITHUB_TOKEN?.trim() || undefined;
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const bytes = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/**
+ * Multi-tenant user scoping: resolves the authenticated GitHub username from the PAT
+ * (cached by SHA-256 token hash in KV for 10m; raw token is never stored).
+ * Unauthenticated public scans are isolated under "public".
+ */
+async function resolveUserScope(token: string | undefined, env: Env): Promise<string> {
+  if (!token) return "public";
+  const hash = (await sha256Hex(token)).slice(0, 24);
+  const cacheKey = `auth:login:${hash}`;
+  const cached = await env.BREAKLINE_KV.get(cacheKey).catch(() => null);
+  if (cached) return cached;
+
+  try {
+    const user = await verifyGitHubToken(token);
+    const login = user.login.toLowerCase();
+    await env.BREAKLINE_KV.put(cacheKey, login, { expirationTtl: 600 }).catch(() => {});
+    return login;
+  } catch {
+    return "public";
+  }
+}
+
+const kRepos = (user: string) => `u:${user}:repos`;
+const kScan = (user: string, repo: string) => `u:${user}:scan:${repo.toLowerCase()}`;
+const kSched = (user: string, repo: string) => `u:${user}:schedule:${repo.toLowerCase()}`;
+const kPrDedupe = (user: string, repo: string, id: string) => `u:${user}:dedupe:pr:${repo.toLowerCase()}:${id}`;
+const kEmailDedupe = (user: string, repo: string, id: string) => `u:${user}:dedupe:email:${repo.toLowerCase()}:${id}`;
+const kManifestPr = (user: string, repo: string) => `u:${user}:dedupe:manifest-pr:${repo.toLowerCase()}`;
+
 function normalizeRepo(input: string): string {
   const cleaned = input.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/, "").replace(/\/+$/, "");
   const parts = cleaned.split("/");
@@ -77,7 +114,10 @@ function applyFilePatch(content: string, finding: Finding): string {
   }
 
   if (actionType === "replace_secret") {
-    return content.replace(/(["'])(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\1/g, "process.env.API_KEY");
+    return content.replace(
+      /(["'])(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\1/g,
+      "process.env.API_KEY"
+    );
   }
 
   if (originalLine && replacementLine !== undefined && content.includes(originalLine)) {
@@ -88,21 +128,21 @@ function applyFilePatch(content: string, finding: Finding): string {
 }
 
 async function runRepositoryScan(params: {
+  userScope: string;
   repo: string;
   env: Env;
   ghToken?: string;
   forceFullScan?: boolean;
 }): Promise<ScanReport> {
   const start = Date.now();
-  const { repo, env, ghToken, forceFullScan } = params;
+  const { userScope, repo, env, ghToken, forceFullScan } = params;
   const steps: string[] = [];
 
   const meta = await getRepoMeta(repo, ghToken);
   const branch = meta.default_branch;
   const headSha = meta.headSha;
-  steps.push(`Connected to ${repo}@${branch} (${headSha.slice(0, 7)})`);
+  steps.push(`Connected to ${repo}@${branch} (${headSha.slice(0, 7)}) as @${userScope}`);
 
-  // Check if BREAKLINE.md already exists for incremental scanning
   const existingManifestFile = forceFullScan ? null : await getSingleFile(repo, "BREAKLINE.md", branch, ghToken);
   const parsedManifest = existingManifestFile ? parseBreaklineMd(existingManifestFile.content) : null;
 
@@ -123,7 +163,6 @@ async function runRepositoryScan(params: {
     steps.push(`No BREAKLINE.md found — bootstrap full scan across ${files.length} repo file(s)`);
   }
 
-  // Task 1: Dependencies + OSV.dev CVEs + Hardcoded Secrets
   const deps = detectDependencies(files);
   const secrets = detectHardcodedSecrets(files);
   const apis = detectExternalApis(files);
@@ -137,7 +176,6 @@ async function runRepositoryScan(params: {
   const secretFindings = buildSecretFindings(secrets);
   steps.push(`OSV.dev scanned ${deps.length} packages -> ${cveFindings.length} CVE(s); crawled ${crawled.length} official changelog source(s)`);
 
-  // Task 2 & Task 3: Breaking APIs (Workers AI + deterministic) + AI Models + Stale Docs
   const modelFindings = analyzeAiModels(models, files);
   const apiResult = await analyzeApiChanges({ apis, crawled, files, env });
   const coreFindings: Finding[] = [...secretFindings, ...cveFindings, ...modelFindings, ...apiResult.findings];
@@ -147,15 +185,14 @@ async function runRepositoryScan(params: {
   const severityOrder: Record<Finding["severity"], number> = { P0: 0, P1: 1, P2: 2, SKIP: 3 };
   allFindings.sort((a, b) => severityOrder[a.severity] - severityOrder[b.severity]);
 
-  // Restore any previously created PR / Email state from KV
   for (const f of allFindings) {
-    const prRecord = await env.BREAKLINE_KV.get(`dedupe:pr:${repo}:${f.id}`, "json").catch(() => null);
+    const prRecord = await env.BREAKLINE_KV.get(kPrDedupe(userScope, repo, f.id), "json").catch(() => null);
     if (prRecord && typeof prRecord === "object" && "prUrl" in prRecord) {
       const pr = prRecord as { prUrl: string; prNumber?: number };
       f.actions.prUrl = pr.prUrl;
       f.actions.prNumber = pr.prNumber;
     }
-    const emailSent = await env.BREAKLINE_KV.get(`dedupe:email:${repo}:${f.id}`).catch(() => null);
+    const emailSent = await env.BREAKLINE_KV.get(kEmailDedupe(userScope, repo, f.id)).catch(() => null);
     if (emailSent) f.actions.emailSentAt = emailSent;
   }
 
@@ -168,7 +205,7 @@ async function runRepositoryScan(params: {
     findings: allFindings,
   });
 
-  const breaklineMdPrUrl = (await env.BREAKLINE_KV.get(`dedupe:manifest-pr:${repo}`).catch(() => null)) || undefined;
+  const breaklineMdPrUrl = (await env.BREAKLINE_KV.get(kManifestPr(userScope, repo)).catch(() => null)) || undefined;
 
   const p0Count = allFindings.filter((f) => f.severity === "P0").length;
   const p1Count = allFindings.filter((f) => f.severity === "P1").length;
@@ -212,9 +249,9 @@ async function runRepositoryScan(params: {
     }),
   ];
 
-  steps.push(`Prioritized ${p0Count} P0, ${p1Count} P1, ${p2Count} P2 issues (${noisePct}% changelog noise filtered) via ${apiResult.aiModelUsed}`);
+  steps.push(`Prioritized ${p0Count} P0, ${p1Count} P1, ${p2Count} P2 issues via ${apiResult.aiModelUsed}`);
 
-  const savedSched = (await env.BREAKLINE_KV.get(`schedule:${repo}`, "json").catch(() => null)) as {
+  const savedSched = (await env.BREAKLINE_KV.get(kSched(userScope, repo), "json").catch(() => null)) as {
     intervalHours?: number;
     autoPrOnCron?: boolean;
   } | null;
@@ -256,14 +293,12 @@ async function runRepositoryScan(params: {
     findings: allFindings,
   };
 
-  // Persist scan + connected repo in KV (both exact & lowercase keys to prevent case-mismatch 404s)
-  const reportJson = JSON.stringify(report);
-  await env.BREAKLINE_KV.put(`scan:${repo}`, reportJson);
-  await env.BREAKLINE_KV.put(`scan:${repo.toLowerCase()}`, reportJson);
-  const connected = ((await env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
-  if (!connected.includes(repo)) {
+  // Persist strictly inside this user's isolated namespace
+  await env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
+  const connected = ((await env.BREAKLINE_KV.get(kRepos(userScope), "json").catch(() => null)) as string[] | null) || [];
+  if (!connected.some((r) => r.toLowerCase() === repo.toLowerCase())) {
     connected.unshift(repo);
-    await env.BREAKLINE_KV.put("repos:connected", JSON.stringify(connected.slice(0, 20)));
+    await env.BREAKLINE_KV.put(kRepos(userScope), JSON.stringify(connected.slice(0, 25)));
   }
 
   return report;
@@ -273,7 +308,7 @@ async function runRepositoryScan(params: {
 app.post("/api/auth/verify", async (c) => {
   const token = resolveGitHubToken(c);
   if (!token) {
-    return c.json({ ok: false, error: "No GitHub PAT provided and no GITHUB_TOKEN secret configured." }, 401);
+    return c.json({ ok: false, error: "No GitHub PAT provided." }, 401);
   }
   try {
     const user = await verifyGitHubToken(token);
@@ -283,7 +318,7 @@ app.post("/api/auth/verify", async (c) => {
   }
 });
 
-// 2. Check if server has a default GITHUB_TOKEN configured
+// 2. Check server status
 app.get("/api/auth/status", async (c) => {
   return c.json({
     hasServerToken: Boolean(c.env.GITHUB_TOKEN),
@@ -293,14 +328,16 @@ app.get("/api/auth/status", async (c) => {
   });
 });
 
-// 3. List user repos + connected repos
+// 3. List ONLY this user's GitHub repos + ONLY this user's connected repos
 app.get("/api/repos", async (c) => {
   const token = resolveGitHubToken(c);
-  const connected = ((await c.env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
+  const userScope = await resolveUserScope(token, c.env);
+
+  const connected = ((await c.env.BREAKLINE_KV.get(kRepos(userScope), "json").catch(() => null)) as string[] | null) || [];
 
   const connectedSummaries = await Promise.all(
     connected.map(async (repo) => {
-      const scan = (await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json").catch(() => null)) as ScanReport | null;
+      const scan = (await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json").catch(() => null)) as ScanReport | null;
       return {
         repo,
         p0Count: scan?.summary.p0Count || 0,
@@ -312,20 +349,22 @@ app.get("/api/repos", async (c) => {
   );
 
   if (!token) {
-    return c.json({ repos: [], connected: connectedSummaries });
+    return c.json({ userScope, repos: [], connected: connectedSummaries });
   }
 
   try {
     const repos = await listUserRepos(token);
-    return c.json({ repos, connected: connectedSummaries });
+    return c.json({ userScope, repos, connected: connectedSummaries });
   } catch (err) {
-    return c.json({ repos: [], connected: connectedSummaries, error: err instanceof Error ? err.message : "Failed" });
+    return c.json({ userScope, repos: [], connected: connectedSummaries, error: err instanceof Error ? err.message : "Failed" });
   }
 });
 
-// 3b. Configure selected repos & per-repo cron interval + auto-PR toggle
+// 3b. Configure selected repos & per-repo cron interval + auto-PR + email (scoped to user)
 app.post("/api/repos/configure", async (c) => {
   try {
+    const token = resolveGitHubToken(c);
+    const userScope = await resolveUserScope(token, c.env);
     const body = (await c.req.json()) as {
       repos?: string[];
       repo?: string;
@@ -336,21 +375,24 @@ app.post("/api/repos/configure", async (c) => {
     const interval = typeof body.intervalHours === "number" ? body.intervalHours : 6;
     const autoPrOnCron = typeof body.autoPrOnCron === "boolean" ? body.autoPrOnCron : true;
     const alertEmail = body.alertEmail?.trim() || undefined;
-    const connected = ((await c.env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
+    const connected = ((await c.env.BREAKLINE_KV.get(kRepos(userScope), "json").catch(() => null)) as string[] | null) || [];
 
     if (body.repos && Array.isArray(body.repos)) {
       const normalized = body.repos.map((r) => normalizeRepo(r));
       const merged = Array.from(new Set([...normalized, ...connected])).slice(0, 25);
-      await c.env.BREAKLINE_KV.put("repos:connected", JSON.stringify(merged));
+      await c.env.BREAKLINE_KV.put(kRepos(userScope), JSON.stringify(merged));
       for (const r of normalized) {
-        await c.env.BREAKLINE_KV.put(`schedule:${r}`, JSON.stringify({ repo: r, intervalHours: interval, autoPrOnCron, alertEmail }));
+        await c.env.BREAKLINE_KV.put(
+          kSched(userScope, r),
+          JSON.stringify({ repo: r, intervalHours: interval, autoPrOnCron, alertEmail })
+        );
       }
-      return c.json({ ok: true, connected: merged, intervalHours: interval, autoPrOnCron, alertEmail });
+      return c.json({ ok: true, userScope, connected: merged, intervalHours: interval, autoPrOnCron, alertEmail });
     }
 
     if (body.repo) {
       const r = normalizeRepo(body.repo);
-      const prev = (await c.env.BREAKLINE_KV.get(`schedule:${r}`, "json").catch(() => null)) as {
+      const prev = (await c.env.BREAKLINE_KV.get(kSched(userScope, r), "json").catch(() => null)) as {
         intervalHours?: number;
         autoPrOnCron?: boolean;
         alertEmail?: string;
@@ -363,14 +405,14 @@ app.post("/api/repos/configure", async (c) => {
         alertEmail: alertEmail !== undefined ? alertEmail : prev?.alertEmail,
         lastRunAt: prev?.lastRunAt,
       };
-      await c.env.BREAKLINE_KV.put(`schedule:${r}`, JSON.stringify(next));
-      const report = (await c.env.BREAKLINE_KV.get(`scan:${r}`, "json").catch(() => null)) as ScanReport | null;
+      await c.env.BREAKLINE_KV.put(kSched(userScope, r), JSON.stringify(next));
+      const report = (await c.env.BREAKLINE_KV.get(kScan(userScope, r), "json").catch(() => null)) as ScanReport | null;
       if (report) {
         report.scheduleHours = next.intervalHours;
         report.autoPrOnCron = next.autoPrOnCron;
-        await c.env.BREAKLINE_KV.put(`scan:${r}`, JSON.stringify(report));
+        await c.env.BREAKLINE_KV.put(kScan(userScope, r), JSON.stringify(report));
       }
-      return c.json({ ok: true, ...next });
+      return c.json({ ok: true, userScope, ...next });
     }
 
     return c.json({ error: "Provide repos[] or repo" }, 400);
@@ -379,60 +421,62 @@ app.post("/api/repos/configure", async (c) => {
   }
 });
 
-// 3c. Remove a monitored repo cleanly
+// 3c. Remove a monitored repo cleanly (scoped to user)
 app.delete("/api/repos/:owner/:name", async (c) => {
+  const token = resolveGitHubToken(c);
+  const userScope = await resolveUserScope(token, c.env);
   const repo = `${c.req.param("owner")}/${c.req.param("name")}`;
-  const connected = ((await c.env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
+  const connected = ((await c.env.BREAKLINE_KV.get(kRepos(userScope), "json").catch(() => null)) as string[] | null) || [];
   const next = connected.filter((r) => r.toLowerCase() !== repo.toLowerCase());
-  await c.env.BREAKLINE_KV.put("repos:connected", JSON.stringify(next));
-  await c.env.BREAKLINE_KV.delete(`schedule:${repo}`).catch(() => {});
-  await c.env.BREAKLINE_KV.delete(`scan:${repo}`).catch(() => {});
-  return c.json({ ok: true, removed: repo, connected: next });
+  await c.env.BREAKLINE_KV.put(kRepos(userScope), JSON.stringify(next));
+  await c.env.BREAKLINE_KV.delete(kSched(userScope, repo)).catch(() => {});
+  await c.env.BREAKLINE_KV.delete(kScan(userScope, repo)).catch(() => {});
+  return c.json({ ok: true, userScope, removed: repo, connected: next });
 });
 
-// 4. Run 3-task scan (with BREAKLINE.md incremental optimization)
+// 4. Run 3-task scan (scoped to user)
 app.post("/api/scan", async (c) => {
   try {
     const body = (await c.req.json()) as { repo?: string; forceFullScan?: boolean };
     if (!body.repo) return c.json({ error: "Missing repo" }, 400);
     const repo = normalizeRepo(body.repo);
     const ghToken = resolveGitHubToken(c);
-    const report = await runRepositoryScan({ repo, env: c.env, ghToken, forceFullScan: body.forceFullScan });
+    const userScope = await resolveUserScope(ghToken, c.env);
+    const report = await runRepositoryScan({ userScope, repo, env: c.env, ghToken, forceFullScan: body.forceFullScan });
     return c.json(report);
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : "Scan failed" }, 400);
   }
 });
 
-// 5. Load saved scan report from KV
+// 5. Load saved scan report (scoped to user)
 app.get("/api/scans/:owner/:name", async (c) => {
+  const token = resolveGitHubToken(c);
+  const userScope = await resolveUserScope(token, c.env);
   const repo = `${c.req.param("owner")}/${c.req.param("name")}`;
-  const scan = await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json");
+  const scan = await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json");
   if (!scan) return c.json({ error: "No scan found" }, 404);
   return c.json(scan);
 });
 
-// 6. Raise real GitHub Fix PR for a specific finding
+// 6. Raise real GitHub Fix PR (scoped to user)
 app.post("/api/action/pr", async (c) => {
   try {
     const token = resolveGitHubToken(c);
     if (!token) return c.json({ error: "GitHub PAT with 'repo' scope is required to raise a PR." }, 401);
+    const userScope = await resolveUserScope(token, c.env);
 
     const body = (await c.req.json()) as { repo?: string; findingId?: string; allowAiRewrite?: boolean };
     if (!body.repo || !body.findingId) return c.json({ error: "Missing repo or findingId" }, 400);
 
     const repo = normalizeRepo(body.repo);
-    const report =
-      ((await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json")) as ScanReport | null) ||
-      ((await c.env.BREAKLINE_KV.get(`scan:${repo.toLowerCase()}`, "json")) as ScanReport | null);
-    if (!report) return c.json({ error: `No saved scan found for ${repo}. Click Re-scan first.` }, 404);
+    const report = (await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json")) as ScanReport | null;
+    if (!report) return c.json({ error: `No saved scan found for ${repo} under @${userScope}. Click Re-scan first.` }, 404);
 
     const finding = report.findings.find((f) => f.id === body.findingId);
-    if (!finding) return c.json({ error: `Finding ${body.findingId} not found in latest scan. Click Re-scan and retry.` }, 404);
+    if (!finding) return c.json({ error: `Finding ${body.findingId} not found in latest scan.` }, 404);
     const targetFile = (finding.fixPlan.targetFile || finding.codeMatches[0]?.file || finding.staleDocMatches[0]?.file || "").replace(/^\/+/, "");
-    if (!targetFile) {
-      return c.json({ error: "No target file identified for this finding." }, 400);
-    }
+    if (!targetFile) return c.json({ error: "No target file identified for this finding." }, 400);
 
     const isDraftRewrite = !finding.fixPlan.safeForAutoPr;
     if (isDraftRewrite && !body.allowAiRewrite) {
@@ -446,36 +490,24 @@ app.post("/api/action/pr", async (c) => {
     let rewriteModel: string | null = null;
 
     if (isDraftRewrite) {
-      const rw = await generateAiFileRewrite({
-        env: c.env,
-        finding,
-        targetFile,
-        currentContent: currentFile.content,
-      });
+      const rw = await generateAiFileRewrite({ env: c.env, finding, targetFile, currentContent: currentFile.content });
       patchedContent = rw.patchedContent;
       rewriteModel = rw.modelUsed;
     } else {
       patchedContent = applyFilePatch(currentFile.content, finding);
       if (patchedContent === currentFile.content) {
-        const rw = await generateAiFileRewrite({
-          env: c.env,
-          finding,
-          targetFile,
-          currentContent: currentFile.content,
-        });
+        const rw = await generateAiFileRewrite({ env: c.env, finding, targetFile, currentContent: currentFile.content });
         patchedContent = rw.patchedContent;
         rewriteModel = rw.modelUsed;
       }
     }
 
-    // AI Pre-PR Cross-File Ripple-Effect Audit across the repo codebase
     const repoFiles = await fetchRepoFiles(repo, report.branch, token);
     const audit = await reviewPatchRippleImpact({ env: c.env, finding, repoFiles });
     finding.actions.aiImpactAudit = audit;
 
     let openAsDraft = isDraftRewrite;
     if (audit.verdict === "BLOCK_AUTO_PR") {
-      // Instead of failing, automatically pivot to AI-rewritten fix + Draft PR for human review
       openAsDraft = true;
       const fallbackFinding: Finding = {
         ...finding,
@@ -497,18 +529,12 @@ app.post("/api/action/pr", async (c) => {
         patchedContent = upgraded;
         rewriteModel = "safe-upgrade-fallback";
       } else {
-        const rw = await generateAiFileRewrite({
-          env: c.env,
-          finding: fallbackFinding,
-          targetFile,
-          currentContent: currentFile.content,
-        });
+        const rw = await generateAiFileRewrite({ env: c.env, finding: fallbackFinding, targetFile, currentContent: currentFile.content });
         patchedContent = rw.patchedContent;
         rewriteModel = rw.modelUsed;
       }
     }
 
-    // Always include BREAKLINE.md at the target repo root so subsequent scans are incremental
     const prFiles: Array<{ path: string; content: string }> = [{ path: targetFile, content: patchedContent }];
     if (report.breaklineMdPreview) {
       prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
@@ -549,8 +575,8 @@ app.post("/api/action/pr", async (c) => {
     finding.actions.prNumber = pr.prNumber;
     report.summary.prsCreated = report.findings.filter((f) => Boolean(f.actions.prUrl)).length;
 
-    await c.env.BREAKLINE_KV.put(`dedupe:pr:${repo}:${finding.id}`, JSON.stringify(pr));
-    await c.env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
+    await c.env.BREAKLINE_KV.put(kPrDedupe(userScope, repo, finding.id), JSON.stringify(pr));
+    await c.env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
 
     return c.json({ ok: true, prUrl: pr.prUrl, prNumber: pr.prNumber, audit });
   } catch (err) {
@@ -558,17 +584,18 @@ app.post("/api/action/pr", async (c) => {
   }
 });
 
-// 7. Raise real GitHub PR to add/update BREAKLINE.md manifest in repo
+// 7. Raise real GitHub PR to add/update BREAKLINE.md manifest
 app.post("/api/action/breakline-md", async (c) => {
   try {
     const token = resolveGitHubToken(c);
     if (!token) return c.json({ error: "GitHub PAT with 'repo' scope is required." }, 401);
+    const userScope = await resolveUserScope(token, c.env);
 
     const body = (await c.req.json()) as { repo?: string };
     if (!body.repo) return c.json({ error: "Missing repo" }, 400);
 
     const repo = normalizeRepo(body.repo);
-    const report = (await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json")) as ScanReport | null;
+    const report = (await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json")) as ScanReport | null;
     if (!report) return c.json({ error: "Run a scan first." }, 404);
 
     const pr = await createFixPullRequest({
@@ -584,8 +611,8 @@ app.post("/api/action/breakline-md", async (c) => {
     });
 
     report.breaklineMdPrUrl = pr.prUrl;
-    await c.env.BREAKLINE_KV.put(`dedupe:manifest-pr:${repo}`, pr.prUrl);
-    await c.env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
+    await c.env.BREAKLINE_KV.put(kManifestPr(userScope, repo), pr.prUrl);
+    await c.env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
 
     return c.json({ ok: true, prUrl: pr.prUrl, prNumber: pr.prNumber });
   } catch (err) {
@@ -596,11 +623,13 @@ app.post("/api/action/breakline-md", async (c) => {
 // 8. Send Cloudflare Email Alert
 app.post("/api/action/email", async (c) => {
   try {
+    const token = resolveGitHubToken(c);
+    const userScope = await resolveUserScope(token, c.env);
     const body = (await c.req.json()) as { repo?: string; findingId?: string; toEmail?: string };
     if (!body.repo) return c.json({ error: "Missing repo" }, 400);
 
     const repo = normalizeRepo(body.repo);
-    const report = (await c.env.BREAKLINE_KV.get(`scan:${repo}`, "json")) as ScanReport | null;
+    const report = (await c.env.BREAKLINE_KV.get(kScan(userScope, repo), "json")) as ScanReport | null;
     if (!report) return c.json({ error: "Run a scan first." }, 404);
 
     const finding = body.findingId ? report.findings.find((f) => f.id === body.findingId) : undefined;
@@ -609,10 +638,10 @@ app.post("/api/action/email", async (c) => {
     const now = new Date().toISOString();
     if (finding) {
       finding.actions.emailSentAt = now;
-      await c.env.BREAKLINE_KV.put(`dedupe:email:${repo}:${finding.id}`, now);
+      await c.env.BREAKLINE_KV.put(kEmailDedupe(userScope, repo, finding.id), now);
     }
     report.summary.emailsSent = report.findings.filter((f) => Boolean(f.actions.emailSentAt)).length + (finding ? 0 : 1);
-    await c.env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
+    await c.env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
 
     return c.json({ ok: true, ...result });
   } catch (err) {
@@ -621,17 +650,17 @@ app.post("/api/action/email", async (c) => {
 });
 
 async function runCronAutopilotForRepo(params: {
+  userScope: string;
   repo: string;
   env: Env;
   token?: string;
   autoPrOnCron: boolean;
 }): Promise<{ report: ScanReport; autoPrsCreated: Array<{ findingId: string; prUrl: string; prNumber: number }> }> {
-  const { repo, env, token, autoPrOnCron } = params;
-  const report = await runRepositoryScan({ repo, env, ghToken: token });
+  const { userScope, repo, env, token, autoPrOnCron } = params;
+  const report = await runRepositoryScan({ userScope, repo, env, ghToken: token });
   const autoPrsCreated: Array<{ findingId: string; prUrl: string; prNumber: number }> = [];
 
   if (autoPrOnCron && token) {
-    // Auto-raise deduplicated Fix PRs for up to 2 safe P0/P1 findings per cron tick
     const candidates = report.findings
       .filter((f) => (f.severity === "P0" || f.severity === "P1") && f.fixPlan.safeForAutoPr && !f.actions.prUrl && f.fixPlan.targetFile)
       .slice(0, 2);
@@ -648,12 +677,10 @@ async function runCronAutopilotForRepo(params: {
 
           const audit = await reviewPatchRippleImpact({ env, finding, repoFiles });
           finding.actions.aiImpactAudit = audit;
-          if (audit.verdict === "BLOCK_AUTO_PR") continue;
+          const openAsDraft = audit.verdict === "BLOCK_AUTO_PR";
 
           const prFiles: Array<{ path: string; content: string }> = [{ path: targetFile, content: patchedContent }];
-          if (report.hasBreaklineMd && report.breaklineMdPreview) {
-            prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
-          }
+          if (report.breaklineMdPreview) prFiles.push({ path: "BREAKLINE.md", content: report.breaklineMdPreview });
 
           const pr = await createFixPullRequest({
             repo,
@@ -661,7 +688,8 @@ async function runCronAutopilotForRepo(params: {
             token,
             branchName: `breakline/cron-${finding.id}`,
             commitMessage: `fix(breakline-cron): ${finding.title.slice(0, 62)}`,
-            prTitle: `[Breakline Auto-PR ${finding.severity}] ${finding.title}`,
+            prTitle: `[Breakline ${openAsDraft ? "Draft" : "Auto-PR"} ${finding.severity}] ${finding.title}`,
+            draft: openAsDraft,
             prBody: `## Scheduled Autopilot Fix by Breakline\n\n- **Reason:** ${finding.reason}\n- **Official Source:** ${finding.officialUrl}\n- **AI Cross-File Audit (${audit.modelUsed}):** \`${audit.verdict}\` — ${audit.summary}\n\n\`\`\`diff\n${finding.fixPlan.diffPreview}\n\`\`\``,
             files: prFiles,
           });
@@ -669,30 +697,32 @@ async function runCronAutopilotForRepo(params: {
           finding.actions.prUrl = pr.prUrl;
           finding.actions.prNumber = pr.prNumber;
           autoPrsCreated.push({ findingId: finding.id, prUrl: pr.prUrl, prNumber: pr.prNumber });
-          await env.BREAKLINE_KV.put(`dedupe:pr:${repo}:${finding.id}`, JSON.stringify(pr));
+          await env.BREAKLINE_KV.put(kPrDedupe(userScope, repo, finding.id), JSON.stringify(pr));
         } catch {
           // continue to next candidate
         }
       }
       report.summary.prsCreated = report.findings.filter((f) => Boolean(f.actions.prUrl)).length;
-      await env.BREAKLINE_KV.put(`scan:${repo}`, JSON.stringify(report));
+      await env.BREAKLINE_KV.put(kScan(userScope, repo), JSON.stringify(report));
     }
   }
 
   return { report, autoPrsCreated };
 }
 
-// 9. Trigger Cron Autopilot on demand (for live testing/demo)
+// 9. Trigger Cron Autopilot on demand (scoped to user)
 app.post("/api/cron/run-now", async (c) => {
   try {
     const token = resolveGitHubToken(c);
+    const userScope = await resolveUserScope(token, c.env);
     const body = (await c.req.json()) as { repo?: string };
     if (!body.repo) return c.json({ error: "Missing repo" }, 400);
     const repo = normalizeRepo(body.repo);
-    const sched = (await c.env.BREAKLINE_KV.get(`schedule:${repo}`, "json").catch(() => null)) as {
+    const sched = (await c.env.BREAKLINE_KV.get(kSched(userScope, repo), "json").catch(() => null)) as {
       autoPrOnCron?: boolean;
     } | null;
     const { report, autoPrsCreated } = await runCronAutopilotForRepo({
+      userScope,
       repo,
       env: c.env,
       token,
@@ -710,29 +740,32 @@ app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
-    const connected = ((await env.BREAKLINE_KV.get("repos:connected", "json").catch(() => null)) as string[] | null) || [];
+    if (!env.GITHUB_TOKEN) return;
+    const userScope = await resolveUserScope(env.GITHUB_TOKEN, env);
+    const connected = ((await env.BREAKLINE_KV.get(kRepos(userScope), "json").catch(() => null)) as string[] | null) || [];
     const now = Date.now();
     for (const repo of connected.slice(0, 8)) {
       try {
-        const sched = (await env.BREAKLINE_KV.get(`schedule:${repo}`, "json").catch(() => null)) as {
+        const sched = (await env.BREAKLINE_KV.get(kSched(userScope, repo), "json").catch(() => null)) as {
           intervalHours?: number;
           autoPrOnCron?: boolean;
           alertEmail?: string;
           lastRunAt?: string;
         } | null;
         const intervalHours = sched?.intervalHours ?? 6;
-        if (intervalHours <= 0) continue; // Cron disabled for this repo
+        if (intervalHours <= 0) continue;
         const lastMs = sched?.lastRunAt ? Date.parse(sched.lastRunAt) : 0;
         if (now - lastMs < intervalHours * 3600_000) continue;
 
         const { report } = await runCronAutopilotForRepo({
+          userScope,
           repo,
           env,
           token: env.GITHUB_TOKEN,
           autoPrOnCron: sched?.autoPrOnCron ?? true,
         });
         await env.BREAKLINE_KV.put(
-          `schedule:${repo}`,
+          kSched(userScope, repo),
           JSON.stringify({
             repo,
             intervalHours,
