@@ -44,7 +44,85 @@
 
 ---
 
-## 3. System Architecture (100% Cloudflare Workers)
+## 3. Incremental Scan Engine & `BREAKLINE.md` Manifest Specification
+
+Running a full repository scan on every check is slow and wastes GitHub API calls and AI tokens. **Breakline** solves this by maintaining a living **`BREAKLINE.md`** file directly at the root of the user's repository.
+
+- **First Run (Bootstrap Scan — no `BREAKLINE.md` exists):** Performs a full discovery scan of the repo, verifies everything, and opens a PR (or commits) `BREAKLINE.md` at the repo root.
+- **Subsequent Runs (Incremental Fast Scan — `BREAKLINE.md` exists):** Skips full repo scanning! Reads `BREAKLINE.md` in **1 GitHub API call** (plus `GET /compare/{last_scanned_sha}...HEAD` only if new commits touched code) and executes the **3 core tasks** below.
+
+### The 3 Tasks Run on Every Scan
+
+#### Task 1: Dependency CVE Scan (`OSV.dev`) + Usage-Aware Remediation
+1. Parse dependency manifests (`package.json`, `requirements.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod`).
+2. Query `POST https://api.osv.dev/v1/querybatch` (1 batch request, zero auth) to find newly reported CVEs and their `fixed` versions.
+3. For each vulnerable dependency, check whether it is **actually imported/used** in the repository:
+   - **Not used anywhere in the repo:** Auto-raise a Fix PR to **remove/exclude** the unused dependency from the manifest (zero blast radius).
+   - **Actively used in the repo:** Check whether updating to the OSV `fixed` version is **non-breaking** (same major version / compatible API usage):
+     - **Safe upgrade (non-breaking):** Auto-raise a Fix PR bumping the dependency version in the manifest.
+     - **Breaking / risky upgrade (major bump or API signature change):** **Skip Auto-PR** (`Needs Human Review`), show exact impacted `file:line` references, and send an email alert so engineers upgrade safely without breaking production.
+
+#### Task 2: Dependent External APIs (Bootstrapped & Tracked in `BREAKLINE.md`)
+- **First scan:** Scans the codebase to detect all external API integrations (e.g., Stripe payment gateway, Crustdata, OpenAI, Twilio), verifies endpoints/versions against their official changelogs (via Crustdata Web API), and writes every dependent API, its official changelog URL, and its file references into **`BREAKLINE.md`**.
+- **Subsequent runs:** Reads the tracked APIs directly from **`BREAKLINE.md`** (skipping full codebase scanning) and re-checks their official changelogs/docs to ensure no API endpoint or version has gone stale or deprecated. Only re-scans newly modified files since `last_scanned_sha`.
+
+#### Task 3: AI Model Deprecation & Correctness (Bootstrapped & Tracked in `BREAKLINE.md`)
+- **First scan:** Scans the repo for all hardcoded AI model IDs (`gpt-*`, `claude-*`, `gemini-*`, `llama-*`, `text-embedding-*`), verifies them against provider deprecation docs, recommends drop-in & cheaper replacements, and records all tracked models in **`BREAKLINE.md`**.
+- **Subsequent runs:** Reads tracked models directly from **`BREAKLINE.md`**, verifies every model ID is still active and valid, and if any model is deprecated or scheduled for shutdown, auto-raises a Fix PR updating both the source file and `BREAKLINE.md`.
+
+---
+
+### Exact Format of `BREAKLINE.md` (Stored in Target Repo Root)
+
+`BREAKLINE.md` is both **human-readable documentation** for engineers and a **machine-parseable manifest** for Breakline (YAML frontmatter + deterministic Markdown tables):
+
+```markdown
+---
+breakline_version: 1
+repo: owner/repo
+branch: master
+last_scanned_sha: 84d23b2a9c1f...
+last_scanned_at: 2026-12-19T13:30:00Z
+---
+
+# BREAKLINE.md — Tracked Dependencies, APIs & AI Models
+
+> Auto-maintained by **Breakline**. Subsequent scans read this file instead of re-scanning the entire repository.
+
+## 1. Dependent External APIs
+
+| Vendor | Category | Endpoints / Usage | Files | Official Changelog | Status | Last Checked |
+|---|---|---|---|---|---|---|
+| Stripe | Payment Gateway | `/v1/charges`, `stripe@12.0.0` | `src/billing.ts:18` | https://docs.stripe.com/changelog | `BREAKING` | 2026-12-19 |
+| Crustdata | Data API | `api.crustdata.com/company/enrich` | `src/crustdata.ts:12` | https://docs.crustdata.com | `WARNING` | 2026-12-19 |
+
+## 2. Tracked AI Models
+
+| Provider | Model ID | Files | Status | Shutdown Date | Recommended Replacement | Est. Savings |
+|---|---|---|---|---|---|---|
+| Anthropic | `claude-3-5-sonnet-20240620` | `src/agent.ts:14`, `README.md:9` | `DEPRECATED` | 2026-07-15 | `claude-sonnet-4-5` (or `claude-haiku-4-5`) | ~58% |
+| OpenAI | `gpt-4-turbo-preview` | `src/agent.ts:29` | `DEPRECATED` | 2026-06-01 | `gpt-4o-mini` | ~65% |
+
+## 3. Dependency Vulnerability Ledger (OSV.dev)
+
+| Package | Ecosystem | Current Version | Used in Repo? | CVE / Advisory | Fixed Version | Action |
+|---|---|---|---|---|---|---|
+| `axios` | npm | `1.6.0` | Yes (`src/http.ts:4`) | `GHSA-xxxx` (High) | `1.7.9` | `AUTO_PR_UPGRADE` |
+| `lodash` | npm | `4.17.15` | No (unused) | `GHSA-yyyy` (High) | — | `AUTO_PR_REMOVE` |
+```
+
+### How Subsequent Runs Stay Fast & Accurate
+1. Fetch `BREAKLINE.md` via `GET /repos/{owner}/{repo}/contents/BREAKLINE.md`.
+2. If found:
+   - Parse YAML frontmatter (`last_scanned_sha`) + the 3 tables.
+   - Run **Task 1** (manifest CVE check + usage check).
+   - Run **Task 2 & Task 3** directly against the APIs & Models listed in `BREAKLINE.md` (zero full-repo tree traversal!).
+   - If `HEAD !== last_scanned_sha`, fetch **only the changed files** via `GET /repos/{owner}/{repo}/compare/{last_scanned_sha}...HEAD` to pick up any newly added APIs or AI models and update `BREAKLINE.md`.
+3. If not found: run full bootstrap discovery and open a PR adding `BREAKLINE.md`.
+
+---
+
+## 4. System Architecture (100% Cloudflare Workers)
 
 ```mermaid
 flowchart TD
